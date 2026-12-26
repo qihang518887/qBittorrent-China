@@ -182,6 +182,29 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
         deadline->start(30000);
         channel->write("applied\n");
 
+        // A successful outbound heartbeat cannot prove that the gateway still forwards to us.
+        const auto control = qEnvironmentVariable("QBT_CHINA_TEST_IGD_PORT").toUShort();
+        if (control)
+        {
+            auto *refresh = new QTimer(channel);
+            refresh->setTimerType(Qt::PreciseTimer);
+            connect(refresh, &QTimer::timeout, channel, [this, channel, control, allowed]
+            {
+                if (!m_testPortActive || !allowed())
+                {
+                    channel->abort();
+                    return;
+                }
+                GatewayMapping::queryLoopback(channel, control, static_cast<quint16>(m_port),
+                    [channel, allowed](const bool matched)
+                {
+                    if (!matched || !allowed())
+                        channel->abort();
+                });
+            });
+            refresh->start(15000);
+        }
+
         // Idle test only. Never extend the verification deadline based on an outbound reply.
         const auto sink = qEnvironmentVariable("QBT_CHINA_TEST_IDLE_PORT").toUShort();
         if (!sink || (sink == source) || (sink == candidate) || (sink == m_port))

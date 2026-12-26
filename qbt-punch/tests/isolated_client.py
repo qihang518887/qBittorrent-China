@@ -245,7 +245,7 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
 
 
 def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None, replacement=None,
-             *, check_reannounce=False):
+             *, check_reannounce=False, igd=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -391,10 +391,10 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             check_existing(forward.public_port)
             check_ipv6(forward.public_port, True)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
-            if mode == '--native-idle':
+            if mode in ('--native-idle', '--gateway-loss'):
                 sink, source = idle
                 sink.settimeout(13)
-                for tick in (1, 2):
+                for tick in ((1,) if mode == '--gateway-loss' else (1, 2)):
                     conn, peer = sink.accept()
                     with conn:
                         elapsed = time.monotonic() - applied_at
@@ -409,6 +409,19 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                         status = b'204 No Content' if tick == 1 else b'503 Unavailable'
                         conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\n\r\n')
                         print('native same-source heartbeat', tick, round(elapsed, 2), status, flush=True)
+                if mode == '--gateway-loss':
+                    require(igd.valid == 1, 'initial gateway lookup missing')
+                    igd.client = '127.0.0.4'
+                    channel.settimeout(9)
+                    require(stream.read(1) == b'', 'gateway reassignment did not revoke')
+                    elapsed = time.monotonic() - applied_at
+                    require(14 <= elapsed < 19 and igd.valid == 2, 'wrong gateway revocation time')
+                    check('gateway-restored', 18080)
+                    wait_for(lambda: query(baseline) == [('127.0.0.1', 18080)], 'stale baseline mapping')
+                    require(prefs()['announce_port'] == 0, 'gateway loss changed preferences')
+                    require(not select.select([sink], [], [], max(0, 22 - elapsed))[0], 'heartbeat after revocation')
+                    print('gateway reassigned after successful heartbeat; revoked at', round(elapsed, 2), flush=True)
+                    return
                 channel.settimeout(4)
                 require(stream.read(1) == b'', 'failed heartbeat did not revoke')
                 check('heartbeat-restored', 18080)
@@ -489,9 +502,9 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client'),
+    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client', '--gateway-loss'),
             'unknown dual mode')
-    require(dual or mode not in ('--conflict', '--silent', '--wrong-client'), 'second target required')
+    require(dual or mode not in ('--conflict', '--silent', '--wrong-client', '--gateway-loss'), 'second target required')
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True, interval=1800 if dual else 30) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
@@ -509,7 +522,7 @@ def main():
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client'),
+                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client', '--gateway-loss'),
                 'unknown test mode')
         if dual:
             env['QBT_CHINA_TEST_IGD_PORT'] = str(igd.server_port)
@@ -520,7 +533,7 @@ def main():
         if retry or mode in ('--user-edit', '--anonymous'):
             env['QBT_CHINA_TEST_REPROBE'] = '1'
         idle = None
-        if mode == '--native-idle':
+        if mode in ('--native-idle', '--gateway-loss'):
             sink.bind(('127.0.0.1', 0))
             sink.listen(2)
             env['QBT_CHINA_TEST_IDLE_PORT'] = str(sink.getsockname()[1])
@@ -539,7 +552,7 @@ def main():
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
                 exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement,
-                         check_reannounce=dual and mode == '--reprobe')
+                         check_reannounce=dual and mode == '--reprobe', igd=igd)
                 if native:
                     require(stun.connection_count == (2 if retry else 1), 'unexpected native probe count')
                     for probe in stun.state.connections:
@@ -547,6 +560,8 @@ def main():
                                 'native STUN did not use the designated source')
                     if dual:
                         expected = 0 if mode in ('--conflict', '--silent') else stun.connection_count
+                        if mode == '--gateway-loss':
+                            expected += 1
                         require(igd.valid == igd.requests == expected, 'incorrect TCP mapping lookup')
                         print(option, igd.valid, 'valid gateway lookups', flush=True)
                         require(second.connection_count == stun.connection_count, 'missing or repeated second probe')

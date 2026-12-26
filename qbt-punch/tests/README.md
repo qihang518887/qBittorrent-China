@@ -34,6 +34,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 ### 双跳转发及保活
 
+- 手动运行 `linux_nogui` 可单独复验 Linux 客户端，不发布。`--dual-gateway-loss` 先让同源保活在第 10 秒成功，再把回环网关条目改到另一台主机。第 15 秒应因归属改变而撤销，不等到第 30 秒自然到期，并且第 20 秒不得继续保活。
 - [原生双目标](https://github.com/qihang518887/qBittorrent-China/actions/runs/51972133405/job/160700233329)：同源重探换端口后握手成功，冲突、第二目标无响应和入站受限都保留 18080。后续新增 `QBT_CHINA_TEST_IGD_PORT` 时，从回环替身只读查询 TCP 18080 的内网地址、端口及启用状态，错指其他主机时拒绝进入验证。该替身不创建转发规则，不能替代真实网关验收。
 - [真实分片对照](https://github.com/qihang518887/qBittorrent-China/actions/runs/51939982742/job/160588106363)：独立 Peer 从 Tracker 取回端点并校验分片内容。外部维护器根据转发器两跳记录跳过一次保活，直接连接同一监听器传输分片后仍需保活。停发后 46769 过期，恢复 18080，新端口 43907 重新握手，退出恢复 18080。不是客户端独立识别映射路径。
 - [真实客户端与外部维护器](https://github.com/qihang518887/qBittorrent-China/actions/runs/51937806999/job/160581286654)：测试脚本 `47948826e`，Linux 包 `70b95fa24`。同源保活三次，停发 17 秒后拒绝旧入口，Tracker 端口依次为 44513 → 18080 → 41103 → 18080，换端口前重新取得握手证据。只在该临时配置关闭做种排队，避免第四个合成种子等待上传名额。
