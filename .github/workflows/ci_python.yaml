@@ -1,0 +1,120 @@
+name: CI - Python
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [v5_3_x]
+    paths: &inputs
+      - '**/*.py'
+      - 'src/searchengine/nova3/pyproject.toml'
+      - 'src/searchengine/nova3/uv.lock'
+      - 'src/searchengine/nova3/justfile'
+      - '.github/workflows/ci_python.yaml'
+  pull_request:
+    paths: *inputs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  punch:
+    name: qbt-punch offline tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - working-directory: qbt-punch
+        run: |
+          python -m compileall -q qbt_punch tests
+          python -B -W error::ResourceWarning -m unittest discover -s tests -t .
+
+  ci:
+    name: Auxiliary scripts and search engine
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup python (auxiliary scripts)
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3'  # use default version
+
+      - name: Install tools (auxiliary scripts)
+        run: pip install bandit mypy pycodestyle pyflakes pyright ruff
+
+      - name: Gather files (auxiliary scripts)
+        run: |
+          git ls-files -z -- '*.py' ':!src/searchengine/**' ':!qbt-punch/**' | sed -z 's|^|./|' > "$RUNNER_TEMP/aux-files"
+
+      - name: Check typings (auxiliary scripts)
+        run: |
+          mapfile -d '' -t files < "$RUNNER_TEMP/aux-files"
+          mypy --strict -- "${files[@]}"
+          pyright --project src/searchengine/nova3/pyproject.toml "${files[@]}"
+
+      - name: Lint code (auxiliary scripts)
+        run: |
+          mapfile -d '' -t files < "$RUNNER_TEMP/aux-files"
+          ruff \
+            check \
+            --ignore "BLE001,UP045" \
+            "${files[@]}"
+          pyflakes \
+            "${files[@]}"
+          bandit \
+            --skip B101,B314,B405 \
+            "${files[@]}"
+
+      - name: Format code (auxiliary scripts)
+        run: |
+          mapfile -d '' -t files < "$RUNNER_TEMP/aux-files"
+          pycodestyle \
+            --max-line-length=1000 \
+            --statistics \
+            "${files[@]}"
+
+      - name: Build code (auxiliary scripts)
+        run: |
+          mapfile -d '' -t files < "$RUNNER_TEMP/aux-files"
+          python -m compileall "${files[@]}"
+
+      - name: Setup python (search engine)
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install tools (search engine)
+        working-directory: src/searchengine/nova3
+        run: |
+          pip install uv
+          uv sync
+
+      - name: Check typings (search engine)
+        working-directory: src/searchengine/nova3
+        run: uv run just check
+
+      - name: Lint code (search engine)
+        working-directory: src/searchengine/nova3
+        run: uv run just lint
+
+      - name: Format code (search engine)
+        working-directory: src/searchengine/nova3
+        run: |
+          uv run just format
+          git diff --exit-code
+
+      - name: Build code (search engine)
+        working-directory: src/searchengine/nova3
+        run: uv run just build

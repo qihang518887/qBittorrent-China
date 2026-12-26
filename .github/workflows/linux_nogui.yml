@@ -4,9 +4,24 @@ on:
   workflow_dispatch:
   push:
     branches: [v5_3_x]
-    paths-ignore: ['**/*.md']
+    paths: &inputs
+      - 'src/**'
+      - 'test/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'dist/unix/**'
+      - '!**/*.md'
+      - '!src/gui/**'
+      - '!src/webui/www/test/**'
+      - '!src/webui/www/*.mjs'
+      - '!src/webui/www/package.json'
+      - '!src/webui/www/tstool.py'
+      - '!src/searchengine/nova3/justfile'
+      - '!src/searchengine/nova3/pyproject.toml'
+      - '.github/workflows/helper/appimage/**'
+      - '.github/workflows/linux_nogui.yml'
   pull_request:
-    paths-ignore: ['**/*.md']
+    paths: *inputs
 
 permissions:
   contents: read
