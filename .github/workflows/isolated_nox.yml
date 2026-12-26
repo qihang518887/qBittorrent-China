@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful main Release trial run ID
+        description: Main Release trial run ID (wait up to 40 minutes for success)
         required: true
         type: string
       native_suite:
@@ -24,7 +24,7 @@ jobs:
   verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,12 +35,24 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
         run: |
           [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+          trial="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          info=$(gh api "$trial")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
             .head_repository.full_name == $repo and .head_branch == "main" and
             .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
-            .conclusion == "success" and .head_sha'
+            .head_sha' <<< "$info"
+          sha=$(jq -r .head_sha <<< "$info")
+          for attempt in {1..40}; do
+            [[ $(jq -r .status <<< "$info") == completed ]] && break
+            echo "Waiting for trial $RUN_ID ($sha): $attempt/40"
+            sleep 60
+            info=$(gh api "$trial")
+          done
+          jq -e --arg sha "$sha" '
+            .head_sha == $sha and .status == "completed" and .conclusion == "success"' <<< "$info"
           gh run download "$RUN_ID" -n release-linux-x64 -D "$RUNNER_TEMP/package"
       - name: Exercise the extracted package without external interfaces
+        timeout-minutes: 9
         env:
           NATIVE_SUITE: ${{ inputs.native_suite }}
           REPROBE_SUITE: ${{ inputs.reprobe_suite }}
