@@ -58,15 +58,7 @@ void MappedPeerObserver::startSample()
         if (source && server && (source != port) && (server != port) && (source != server))
         {
             m_probeStarted = true;
-            const auto guard = [this, port] { return (m_session->port() == port) && m_eligible(m_address); };
-            auto *probe = new LoopbackStun(this, guard, [this, source](const LoopbackStun::Result result)
-            {
-                LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
-                              : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
-                if (result && (result->ip == 0x7f000001U))
-                    verifyLoopback(result->port, source);
-            });
-            probe->start(source, server);
+            probeLoopback(source, server, [this, port] { return (m_session->port() == port) && m_eligible(m_address); });
         }
     }
 
@@ -94,6 +86,18 @@ void MappedPeerObserver::startSample()
     }
     if (!m_pending)
         finishSample();
+}
+
+void MappedPeerObserver::probeLoopback(const quint16 source, const quint16 server, const std::function<bool ()> &guard)
+{
+    auto *probe = new LoopbackStun(this, guard, [this, source](const LoopbackStun::Result result)
+    {
+        LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
+                      : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
+        if (result && (result->ip == 0x7f000001U))
+            verifyLoopback(result->port, source);
+    });
+    probe->start(source, server);
 }
 
 void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 source)
@@ -182,10 +186,23 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
         });
         timer->start(10000);
     });
-    connect(channel, &QTcpSocket::disconnected, this, [this, channel]
+    connect(channel, &QTcpSocket::disconnected, this, [this, channel, allowed, source]
     {
         if (std::exchange(m_testPortActive, false))
+        {
             m_applyPort(0);
+            // One retry only, after a previously verified lease. Never reuse the old ticket.
+            if (!m_retryUsed && (qEnvironmentVariableIntValue("QBT_CHINA_TEST_REPROBE") == 1) && allowed())
+            {
+                m_retryUsed = true;
+                const auto server = qEnvironmentVariable("QBT_CHINA_TEST_STUN_PORT").toUShort();
+                QTimer::singleShot(10000, this, [this, source, server, allowed]
+                {
+                    if (allowed())
+                        probeLoopback(source, server, allowed);
+                });
+            }
+        }
         channel->deleteLater();
     });
     connect(&m_timer, &QTimer::timeout, channel, [channel, allowed]

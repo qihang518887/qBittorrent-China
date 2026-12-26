@@ -113,7 +113,7 @@ jobs:
           binary="$PWD/build/qbittorrent-nox"
           host_net=$(stat -Lc %i /proc/self/ns/net)
           cd qbt-punch
-          for mode in --native --native-idle; do
+          for mode in --native --native-idle --reprobe --replay --user-edit; do
             sudo unshare --net -- bash -eu -c '
             ip link set lo up
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import select
 import socket
 import subprocess
 import sys
@@ -180,7 +181,7 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
             worker.join(2)
 
 
-def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None):
+def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None, replacement=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -253,7 +254,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
     wait_for(ready, 'local Web API unavailable')
     require(prefs()['announce_port'] == 0, 'non-default baseline')
     configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
-    if mode == '--renewal':
+    if mode in ('--renewal', '--reprobe', '--replay'):
         # Five distinct fixtures must announce; the fourth otherwise queues behind three seeds.
         configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
@@ -323,6 +324,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                     configure(announce_port=manual.public_port)
                     require(stream.read(1) == b'', 'user edit failed to terminate verification')
                     check('user-edit-preserved', manual.public_port)
+                    require(not select.select([verifier], [], [], 12)[0], 'retry after manual edit')
                     require(prefs()['announce_port'] == manual.public_port, 'user port overwritten')
                 return
             if mode == '--expiry':
@@ -345,6 +347,27 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             channel.shutdown(socket.SHUT_WR)
             require(stream.read(1) == b'', 'verification channel did not close')
         check('native-restored', 18080)
+        if mode in ('--reprobe', '--replay'):
+            with verifier.accept()[0] as retry, retry.makefile('rb') as replies:
+                retry.settimeout(8)
+                fresh = replies.readline(128)
+                new_nonce, new_port = fresh.split()
+                require(len(new_nonce) == 32 and new_nonce != nonce, 'reused ticket nonce')
+                require(int(new_port) == replacement.public_port, 'stale candidate after loss')
+                require(not candidate_reachable(forward.endpoint, baseline), 'old entry revived')
+                if mode == '--replay':
+                    # Keep the new port correct, changing only the generation identifier.
+                    retry.sendall(nonce + b' ' + new_port + b'\n')
+                    require(replies.read(1) == b'', 'old generation accepted')
+                    check('old-generation-rejected', 18080)
+                else:
+                    require(candidate_reachable(replacement.endpoint, baseline), 'replacement unreachable')
+                    retry.sendall(fresh)
+                    require(replies.readline(64) == b'applied\n', 'replacement rejected')
+                    check('native-reverified', replacement.public_port)
+                    retry.shutdown(socket.SHUT_WR)
+                    require(replies.read(1) == b'', 'replacement not withdrawn')
+                    check('replacement-restored', 18080)
     require(prefs()['announce_port'] == 0 and prefs()['announce_ip'] == '', 'baseline not restored')
 
 
@@ -356,7 +379,8 @@ def main():
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
-            StunServer(mapping=('127.0.0.1', forward.public_port)) as stun:
+            Forwarder(inner.endpoint) as replacement, \
+            StunServer(mapping=lambda peer, index: (forward if index == 0 else replacement).endpoint) as stun:
         root = Path(temp)
         config = root / 'qBittorrent/config/qBittorrent.conf'
         config.parent.mkdir(parents=True)
@@ -365,7 +389,11 @@ def main():
         require(len(sys.argv) in (3, 4), 'unexpected arguments')
         mode = sys.argv[3] if len(sys.argv) == 4 else None
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
-                         '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle'), 'unknown test mode')
+                         '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
+                         '--reprobe', '--replay'), 'unknown test mode')
+        retry = mode in ('--reprobe', '--replay')
+        if retry or mode == '--user-edit':
+            env['QBT_CHINA_TEST_REPROBE'] = '1'
         idle = None
         if mode == '--native-idle':
             sink.bind(('127.0.0.1', 0))
@@ -385,13 +413,13 @@ def main():
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle)
+                exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement)
                 if native:
-                    require(stun.connection_count == 1, 'expected one native probe')
-                    probe, = stun.state.connections
-                    require(probe.answered and probe.peer == ('127.0.0.1', int(env['QBT_CHINA_TEST_SOURCE_PORT'])),
-                            'native STUN did not use the designated source')
-                    print(mode, 'one native probe from the designated source confirmed', flush=True)
+                    require(stun.connection_count == (2 if retry else 1), 'unexpected native probe count')
+                    for probe in stun.state.connections:
+                        require(probe.answered and probe.peer == ('127.0.0.1', int(env['QBT_CHINA_TEST_SOURCE_PORT'])),
+                                'native STUN did not use the designated source')
+                    print(mode, stun.connection_count, 'native probes from the designated source', flush=True)
             finally:
                 process.terminate()
                 try:

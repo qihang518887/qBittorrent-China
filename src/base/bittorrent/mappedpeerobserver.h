@@ -27,6 +27,7 @@ namespace BitTorrent
         void startSample();
         void finishSample();
         void reset();
+        void probeLoopback(quint16 source, quint16 server, const std::function<bool ()> &guard);
         void verifyLoopback(quint16 candidate, quint16 source);
 
         Session *m_session;
@@ -39,6 +40,7 @@ namespace BitTorrent
         int m_port = 0;
         int m_pending = 0;
         bool m_probeStarted = false;
+        bool m_retryUsed = false;
         bool m_testPortActive = false;
     };
 }
