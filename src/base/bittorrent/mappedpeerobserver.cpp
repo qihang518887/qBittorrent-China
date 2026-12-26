@@ -3,6 +3,7 @@
 
 #include <utility>
 
+#include <QDeadlineTimer>
 #include <QFutureWatcher>
 #include <QNetworkInterface>
 #include <QNetworkProxy>
@@ -160,21 +161,43 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
     channel->setReadBufferSize(128);
     const QByteArray ticket = QUuid::createUuid().toByteArray(QUuid::Id128) + ' ' + QByteArray::number(candidate) + '\n';
     const bool requireProof = qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT");
-#ifdef QBT_USES_LIBTORRENT2
-    if (requireProof)
-        m_inboundProof->arm(ticket.left(32), m_port);
-#endif
+    const QDeadlineTimer expires {15000, Qt::PreciseTimer};
     auto *deadline = new QTimer(channel);
     deadline->setSingleShot(true);
-    connect(deadline, &QTimer::timeout, channel, &QTcpSocket::abort);
-    deadline->start(15000);
-    connect(channel, &QTcpSocket::connected, this, [channel, ticket, allowed]
+    deadline->setTimerType(Qt::PreciseTimer);
+    connect(deadline, &QTimer::timeout, channel, [channel]
     {
-        if (!allowed() || (channel->write(ticket) != ticket.size()))
+        channel->abort();
+        channel->deleteLater();
+    });
+    deadline->start(15000);
+    connect(channel, &QTcpSocket::errorOccurred, channel, [channel](const QAbstractSocket::SocketError error)
+    {
+        // A failed connect does not necessarily emit disconnected().
+        if ((error != QAbstractSocket::RemoteHostClosedError) && (channel->state() == QAbstractSocket::UnconnectedState))
+            channel->deleteLater();
+    });
+    connect(channel, &QTcpSocket::connected, this, [this, channel, ticket, allowed, requireProof, expires]
+    {
+        if (expires.hasExpired() || !allowed())
+        {
+            channel->abort();
+            return;
+        }
+#ifdef QBT_USES_LIBTORRENT2
+        if (requireProof)
+            m_inboundProof->arm(ticket.left(32), m_port);
+#endif
+        if (channel->write(ticket) != ticket.size())
             channel->abort();
     });
-    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline, source, requireProof]
+    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline, source, requireProof, expires]
     {
+        if (m_testPortActive || expires.hasExpired())
+        {
+            channel->abort();
+            return;
+        }
         if (!channel->canReadLine() && (channel->bytesAvailable() < ticket.size()))
             return;
         bool verified = !requireProof;
@@ -182,7 +205,7 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
         if (requireProof)
             verified = m_inboundProof->consume();
 #endif
-        if (!verified || !allowed() || (channel->readAll() != ticket) || m_testPortActive)
+        if (!verified || !allowed() || (channel->readAll() != ticket))
         {
             channel->abort();
             return;

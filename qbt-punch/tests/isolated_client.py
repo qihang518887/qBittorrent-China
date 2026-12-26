@@ -390,6 +390,15 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             require(candidate_reachable(('127.0.0.1', int(port)), baseline), 'candidate unreachable')
             if igd is not None:
                 send_proof(forward.endpoint, b'0' * 32 if mode == '--bad-proof' else nonce)
+            if mode == '--partial-ticket':
+                sent = time.monotonic()
+                channel.sendall(ticket[:-1])
+                channel.settimeout(18)
+                require(stream.read(1) == b'', 'partial response activated mapping')
+                require(10 <= time.monotonic() - sent < 18, 'partial ticket deadline missing')
+                check('partial-ticket-expired', 18080)
+                require(prefs()['announce_port'] == 0, 'expired ticket persisted')
+                return
             channel.sendall(ticket)
             if mode == '--bad-proof':
                 require(stream.read(1) == b'', 'correct ticket with unrelated inbound proof accepted')
@@ -406,6 +415,13 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             check_existing(forward.public_port)
             check_ipv6(forward.public_port, True)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
+            if mode == '--duplicate-ticket':
+                channel.sendall(ticket[:1])
+                channel.settimeout(4)
+                require(stream.read(1) == b'', 'duplicate response did not revoke')
+                wait_for(lambda: query(active) == [('127.0.0.1', 18080)], 'duplicate left stale mapping')
+                check('duplicate-ticket-rejected', 18080)
+                return
             if mode in ('--native-idle', '--gateway-loss'):
                 sink, source = idle
                 sink.settimeout(13)
@@ -519,9 +535,10 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client', '--gateway-loss', '--bad-proof'),
-            'unknown dual mode')
-    require(dual or mode not in ('--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof'), 'second target required')
+    dual_only = ('--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
+                 '--partial-ticket', '--duplicate-ticket')
+    require(not dual or mode in ('--reprobe', '--restricted', *dual_only), 'unknown dual mode')
+    require(dual or mode not in dual_only, 'second target required')
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True, interval=1800 if dual else 30) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
@@ -539,7 +556,7 @@ def main():
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof'),
+                         '--reprobe', '--replay', '--anonymous', *dual_only),
                 'unknown test mode')
         if dual:
             env['QBT_CHINA_REUSE_TCP_PORT'] = '18080'
