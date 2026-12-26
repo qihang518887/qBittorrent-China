@@ -1,0 +1,47 @@
+name: linux_arm64
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [v5_3_x]
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux_arm64:
+    runs-on: ubuntu-latest
+    container: ghcr.io/abcfy2/musl-cross-toolchain-ubuntu:aarch64-unknown-linux-musl
+    env:
+      CROSS_HOST: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v6
+        with:
+          path: .github/workflows/downloads/
+          key: arm64-downloads-${{ hashFiles('.github/workflows/cross_build.sh') }}
+
+      - name: Cross-compile qbittorrent-nox for ARM64
+        run: .github/workflows/cross_build.sh
+
+      - name: Verify ARM64 binary
+        run: |
+          test -x /tmp/qbittorrent-nox
+          "${CROSS_HOST}-readelf" -h /tmp/qbittorrent-nox | grep -q AArch64
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux_arm64-nox-static
+          path: .github/workflows/qbittorrent-enhanced-nox_aarch64-linux-musl_static.zip
+          archive: false
+          if-no-files-found: error
