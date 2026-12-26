@@ -8,7 +8,11 @@ on:
         required: true
         type: string
       native_suite:
-        description: Also test native verification, expiry and user edits
+        description: Also test native verification, expiry, user edits and anonymous mode
+        type: boolean
+        default: false
+      reprobe_suite:
+        description: Verify retry support before testing replay and privacy on a retry-capable package
         type: boolean
         default: false
 
@@ -20,7 +24,7 @@ jobs:
   verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,6 +43,7 @@ jobs:
       - name: Exercise the extracted package without external interfaces
         env:
           NATIVE_SUITE: ${{ inputs.native_suite }}
+          REPROBE_SUITE: ${{ inputs.reprobe_suite }}
         run: |
           cd qbt-punch
           sudo unshare --net -- bash -eu -c '
@@ -53,10 +58,21 @@ jobs:
                 binary="$PWD/squashfs-root/usr/bin/qbittorrent-nox"
                 cd "$project"
                 python3 -B -m tests.isolated_client "$binary" "$2"
-                if [[ "$3" == true ]]; then
-                  for mode in --renewal --native --restricted --no-forward --inner-loss --wrong-ticket --user-edit --expiry --anonymous; do
+                if [[ "$4" == true ]]; then
+                  # This positive control must pass before a missing retry counts as privacy protection.
+                  for mode in --reprobe --replay --native-idle; do
                     python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
                   done
                 fi
-              '\'' bash "$3" "$4" "$5"
-          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)" "$NATIVE_SUITE"
+                if [[ "$3" == true ]]; then
+                  for mode in --renewal --native --restricted --no-forward --inner-loss --wrong-ticket --expiry; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+                if [[ "$3" == true || "$4" == true ]]; then
+                  for mode in --user-edit --anonymous; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+              '\'' bash "$3" "$4" "$5" "$6"
+          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)" "$NATIVE_SUITE" "$REPROBE_SUITE"
