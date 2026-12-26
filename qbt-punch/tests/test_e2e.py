@@ -117,6 +117,20 @@ class StandInEndToEndTests(E2ECase):
         self.assertEqual(self.qbt.prefs['announce_port'], 0)
         self.assertEqual(len(self.qbt.preference_writes), 2)
 
+    def test_two_hop_candidate_requires_both_forwarders(self):
+        from tests.isolated_client import candidate_reachable
+
+        with Forwarder(self.fwd.endpoint) as outer:
+            for blocked in (outer, self.fwd):
+                blocked.block()
+                before = len(self.fwd.connections)
+                self.assertFalse(candidate_reachable(outer.endpoint, self.info_hash))
+                self.assertEqual(blocked.connections[-1].error, 'blocked')
+                self.assertEqual(len(self.fwd.connections) - before, int(blocked is self.fwd))
+                blocked.unblock()
+                self.assertTrue(candidate_reachable(outer.endpoint, self.info_hash))
+            self.assertEqual(len(self.listener.handshakes), 2)
+
     def test_probe_verify_announce_handshake_revoke_recover(self):
         # --- baseline: announce_port=0 -> listen port, no announce ip override
         base_ip, base_port, _ = self.qbt.effective_announce()

@@ -54,7 +54,7 @@ jobs:
                 cd "$project"
                 python3 -B -m tests.isolated_client "$binary" "$2"
                 if [[ "$3" == true ]]; then
-                  for mode in --native --wrong-ticket --user-edit --expiry; do
+                  for mode in --native --restricted --no-forward --inner-loss --wrong-ticket --user-edit --expiry; do
                     python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
                   done
                 fi

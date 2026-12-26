@@ -96,7 +96,7 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
-def exercise(root, process, tracker, forward, verifier=None, mode=None):
+def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -165,6 +165,17 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None):
             ticket = stream.readline(128)
             nonce, port = ticket.split()
             require(len(nonce) == 32 and int(port) == forward.public_port, 'wrong candidate ticket')
+            if mode in ('--restricted', '--no-forward'):
+                failed = forward if mode == '--restricted' else inner
+                failed.block()
+                require(not candidate_reachable(forward.endpoint, baseline), 'unverified path accepted')
+                require(any(c.error == 'blocked' for c in failed.connections), 'wrong failure location')
+                require(bool(inner.connections) == (failed is inner), 'unexpected inner connection')
+                channel.shutdown(socket.SHUT_WR)
+                require(stream.read(1) == b'', 'unverified candidate applied')
+                check(mode[2:] + '-rejected', 18080)
+                require(prefs()['announce_port'] == 0, 'failed verification changed preferences')
+                return
             if mode == '--wrong-ticket':
                 channel.sendall(bytes([ticket[0] ^ 1]) + ticket[1:])
                 require(stream.read(1) == b'', 'wrong verification ticket accepted')
@@ -175,7 +186,12 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None):
             channel.sendall(ticket)
             require(stream.readline(64) == b'applied\n', 'native verification rejected')
             applied_at = time.monotonic()
+            before = [len(hop.connections) for hop in (forward, inner)]
             active = check('native', forward.public_port)
+            for hop, start in zip((forward, inner), before):
+                wait_for(lambda: any(c.upstream_ok and c.bytes_up >= 68 and c.bytes_down >= 68
+                                     for c in hop.connections[start:]), 'handshake bypassed a hop')
+            print('two-hop handshake', forward.public_port, '->', inner.public_port, '-> 18080', flush=True)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
             if mode == '--user-edit':
                 with Forwarder(('127.0.0.1', 18080)) as manual:
@@ -192,10 +208,15 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None):
                 check('expiry-restored', 18080)
                 require(prefs()['announce_port'] == 0, 'expiry changed preferences')
                 return
-            forward.block()
+            failed = inner if mode == '--inner-loss' else forward
+            failed.block()
+            prior = len(failed.connections)
+            inner_prior = len(inner.connections)
             stale, = query(active)
+            require(stale == forward.endpoint, 'tracker no longer points at the tested entry')
             require(not bt_handshake_connect(stale, active, b'-CI0002-abcdefghijkl').ok, 'entry still live')
-            require(any(c.error == 'blocked' for c in forward.connections), 'entry not blocked')
+            require(any(c.error == 'blocked' for c in failed.connections[prior:]), 'entry not blocked')
+            require((len(inner.connections) > inner_prior) == (failed is inner), 'unexpected failure location')
             channel.shutdown(socket.SHUT_WR)
             require(stream.read(1) == b'', 'verification channel did not close')
         check('native-restored', 18080)
@@ -208,7 +229,8 @@ def main():
     require([name for _, name in socket.if_nameindex()] == ['lo'], 'loopback only')
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
-            Forwarder(('127.0.0.1', 18080)) as forward, socket.socket() as verifier, \
+            Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
+            socket.socket() as verifier, \
             StunServer(mapping=('127.0.0.1', forward.public_port)) as stun:
         root = Path(temp)
         config = root / 'qBittorrent/config/qBittorrent.conf'
@@ -217,7 +239,8 @@ def main():
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
         require(len(sys.argv) in (3, 4), 'unexpected arguments')
         mode = sys.argv[3] if len(sys.argv) == 4 else None
-        require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry'), 'unknown test mode')
+        require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
+                         '--restricted', '--no-forward', '--inner-loss'), 'unknown test mode')
         native = mode is not None
         if native:
             verifier.bind(('127.0.0.1', 0))
@@ -231,7 +254,7 @@ def main():
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward, verifier if native else None, mode)
+                exercise(root, process, tracker, forward, verifier if native else None, mode, inner)
                 if native:
                     require(stun.connection_count == 1, 'expected one native probe')
                     probe, = stun.state.connections
