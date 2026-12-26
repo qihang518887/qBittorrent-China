@@ -533,8 +533,8 @@ class PersistenceTests(OverrideCase):
     def test_state_write_failure_prevents_dispatch(self):
         # New contract: persist pending state BEFORE calling setPreferences.
         self.start()
-        state = self.box.root / "afile" / "state.json"
-        (self.box.root / "afile").write_text("i am a file, not a directory", encoding="utf-8")
+        state = self.box.root / "not-a-directory" / "state.json"
+        state.parent.write_text("i am a file, not a directory", encoding="utf-8")
         session = OverrideSession(self.client(), state_path=state)
         with self.assertRaises(OverrideError):
             session.apply("203.0.113.50", 45000)

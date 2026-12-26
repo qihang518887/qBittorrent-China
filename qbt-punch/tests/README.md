@@ -66,7 +66,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 ## 真实 qBittorrent 可执行文件：有条件但不适用
 
 - 检查过的一个 Windows 构建为 **v5.3.1.10**，内含 `libtorrent/1.2.20.0`。
-- `LIBTORRENT_VERSION_NUM = 10220 < 20011`，按 `loadLTSettings()` 源码该构建不会设置 `announce_port`，`check_capabilities` 必然判 `capability_gap`——**不能作为“真实客户端通过”的证据**。
+- `LIBTORRENT_VERSION_NUM = 10220 < 20011`，按 `loadLTSettings()` 源码该构建不会设置 `announce_port`，`check_capabilities` 必然判 `capability_gap`——**不能作为「真实客户端通过」的证据**。
 - 真实测试应使用独立配置和端口，不要复用日常实例。**本轮未启动真实客户端。**
 
 ## 替身边界（重要）
@@ -87,4 +87,4 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 在 `qbt-punch` 目录执行 `py -B -W error::ResourceWarning -m unittest discover -s tests -t .`。本轮 218 项通过，零失败、零跳过。较 210 项基线新增 8 项单次探测维护测试，含同源端口 TCP STUN 切换到 HTTP 保活。代理或匿名模式开启后禁止探测和新增覆盖，仍可撤销，并保留用户中途修改。
 
-`py -B -m tests.run` 的显式名单漏收部分测试类并重复收录一个别名用例，不能作为全量结果。[双层 NAT 实验](openwrt/outer/README.md)单独执行，不计入 218 项，不能证明公网入站。
+`py -B -m tests.run` 的显式名单漏收部分测试类并重复收录一个别名用例，不能作为全量结果。[双层 NAT 实验](openwrt/outer/README.md) 单独执行，不计入 218 项，不能证明公网入站。

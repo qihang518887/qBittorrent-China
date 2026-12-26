@@ -13,6 +13,9 @@ trim_trailing_whitespace = true
 [**.css]
 indent_size = 4
 
+[qbt-punch/tests/openwrt/**.go]
+indent_style = tab
+
 [**.json]
 indent_size = 2
 

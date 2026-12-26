@@ -1,8 +1,8 @@
 # qbt-punch（第一阶段：本地隔离 TCP STUN 探测与 qBittorrent 临时汇报）
 
-**离线验收**：Python 全量发现 218 项通过，零失败、零跳过。离线集成用替身，见[测试记录](tests/README.md#全量验收)。[内层实验](tests/openwrt/README.md)验证了 TCP 出站绑定端口与本地入站监听端口可以不同。[双层实验](tests/openwrt/outer/README.md)验证了在指定 NAT 模型下，从 TCP STUN 到独立 Peer 握手、保活与撤销的路径。真实客户端、运营商设备、IPv6 同端口直连及公网打洞尚未实测。
+**离线验收**：Python 全量发现 218 项通过，零失败、零跳过。离线集成用替身，见 [测试记录](tests/README.md#全量验收)。[内层实验](tests/openwrt/README.md) 验证了 TCP 出站绑定端口与本地入站监听端口可以不同。[双层实验](tests/openwrt/outer/README.md) 验证了在指定 NAT 模型下，从 TCP STUN 到独立 Peer 握手、保活与撤销的路径。真实客户端、运营商设备、IPv6 同端口直连及公网打洞尚未实测。
 
-### 延期验证
+## 延期验证
 
 - [ ] 严格同端口 UPnP：部分网关只接受 `10808 → 10808`（M=L），拒绝 `18080 → 50000`。单独验证拒绝码、端口占用和回退；本轮不尝试强制共享 Windows 独占端口，不改用户转发规则。
 - [ ] 回家后再验证真实光猫、外层运营商 NAT、隔离 qBittorrent 与独立外网 Peer；当前不连接家庭设备或公网。
@@ -58,13 +58,13 @@ with LeaseMaintainer(manager, (stun_ipv4, 3478), bind_ip=local_ipv4,
 - **仅供本地隔离环境**：
   - STUN 目标默认只接受回环地址（`127.0.0.0/8`、`::1` 或解析结果全部为回环的 `localhost`），其他 IP 或域名直接抛 `ValueError`。
   - `QBittorrentWebClient` **无条件**只接受回环 Web API URL，且使用 `http.client` 直连（不读 `HTTP_PROXY`/`HTTPS_PROXY` 环境变量），不会误连远程实例。
-- **STUN ≠ TCP 打洞成功**：STUN 观察到一致映射只代表“探测 socket 的出口被这样观察到”。没有独立入站验证（`EntryVerification`）时，高层接口拒绝写入 `announce_ip`/`announce_port`。
+- **STUN ≠ TCP 打洞成功**：STUN 观察到一致映射只代表「探测 socket 的出口被这样观察到」。没有独立入站验证（`EntryVerification`）时，高层接口拒绝写入 `announce_ip`/`announce_port`。
 - **外部验证仅由调用方提供**：本库从不自己做入站打洞验证，也从不自行构造 `reaches_qbt_listener=True` 的 `EntryVerification`。`PunchManager.apply_candidate` 的 `verification` 参数和 `MappingMaintainer` 的 `verifier` 回调**只能由调用方在外部完成独立验证后传入**；本库只校验其字段结构、布尔门禁与候选端点是否一致，无法替调用方担保该声明的真实性。
 - 测试代码全部由 DeepSeek 编写并放在 `qbt-punch/tests/`，本目录不包含自写测试。
 
 ## 2. 交付路径
 
-```
+```text
 qbt-punch/
   README.md                  # 本说明
   qbt_punch\
@@ -115,7 +115,7 @@ qbt-punch/
    - `MappingMaintainer` 每次探测**之前**强制检查匿名/代理/libtorrent 版本/`listen_port` 以及网卡绑定兼容性：
      - `current_interface_address` 为具体 IP（非 `""`、`0.0.0.0`、`::`）时，`probe_kwargs["bind_ip"]` 必须显式等于该 IP。
      - `current_network_interface` 非空时，`bind_ip` 必须显式提供，且通过 `networkInterfaceAddressList` 核实属于该网卡（查不到或接口报错也拒绝探测）。
-6. **值比较保护的固有边界**：qBittorrent Web API 没有字段级版本号/CAS。恢复时只改“当前原始值等于我方记录过的 `last_*` 或 `pending_*` 值”的字段；若用户把某字段改成了**恰好与我方写入值完全相同**的值，无法与未改动区分。
+6. **值比较保护的固有边界**：qBittorrent Web API 没有字段级版本号/CAS。恢复时只改「当前原始值等于我方记录过的 `last_*` 或 `pending_*` 值」的字段；若用户把某字段改成了**恰好与我方写入值完全相同**的值，无法与未改动区分。
 
 ---
 
@@ -126,6 +126,7 @@ qbt-punch/
 线格式与 EasyTier `TcpStunClient` / `spawn_tcp_stun_server` 一致：TCP 流上直接是 STUN 20 字节头 + 消息体（**无 RFC 4571 两字节长度前缀**），`BINDING` 请求 type=`0x0001`、magic cookie=`0x2112A442`、12 字节随机 transaction ID。响应校验 type=`0x0101`、cookie、transaction ID、长度（4 的倍数、总长 ≤ 4096），优先解析 `XOR-MAPPED-ADDRESS`（`0x0020`），回退 `MAPPED-ADDRESS`（`0x0001`），支持 IPv4/IPv6。
 
 Socket 选项与去重：
+
 - **Windows 不设置 `SO_REUSEADDR`**（Windows 上该选项允许后绑定者抢占已有监听/绑定端口），也绝不设置 `SO_REUSEPORT`；非 Windows 平台仅在显式指定非零 `source_port` 时设置 `SO_REUSEADDR`。
 - `source_port=0` 且不指定 `bind_ip` 时不显式 `bind`，由操作系统分配独立临时端口。
 - **按解析地址去重**：`probe_mapping` 先检查回环限制（默认要求 `localhost` 的全部解析结果都是回环地址），再按 `bind_ip` 的地址族筛选，每个不同的 `(IP, port)` 只探测一次。例如 `localhost:P` 同时解析到 `127.0.0.1:P` 和 `[::1]:P` 时，不绑定则探测两个端点，绑定 `::1` 则只探测后者。`min_success` 不会自动降低。两个端点不一定代表两台独立服务器。
@@ -152,6 +153,7 @@ c = probe_mapping(
 ```
 
 `evaluate_consistency(results, *, min_success=2, require_all=False, expected_port=None)` 是纯函数：
+
 - **过滤不完整结果**：即使 `ProbeResult.ok=True`，只要 `mapped_ip` 缺失/非法/非单播，或 `mapped_port` 不是 `1..65535` 的整数，该结果一律不计入 `ok_count`（不计入成功数，不能满足 `min_success`），并计入 `failures`（`require_all=True` 时触发 `partial_failure`）。
 - `port_rewritten=True` 仅表示映射端口与 `expected_port` 不同，不判为不一致。
 
@@ -179,16 +181,19 @@ client.set_preferences({"announce_ip": "127.0.0.1", "announce_port": 12345})
 ### 4.3 能力检查、临时覆盖与安全恢复（`qbt_punch.override`）
 
 `check_capabilities(client, prefs=None, build_info=None) -> CapabilityReport`：
+
 - 检查 `preferences` 中 `announce_ip`（str）、`announce_port`（int 非 bool）、`listen_port`（1..65535）存在且类型正确。
 - 检查 `buildInfo.libtorrent` 可解析且 ≥ `2.0.11`。默认拒绝代理 BT 生效与 `anonymous_mode=True`。
 
 `AnnounceOverride` 持久化记录字段：
 `base_url, baseline_ip, baseline_port, last_ip, last_port, listen_port, launch_time=None, active=True, created_at=..., pending_ip=None, pending_port=None`（末尾两个新字段有默认值，兼容旧状态 JSON；位置参数顺序不变）。
+
 - `baseline_*`：首次覆盖前捕获的用户原始设置，**整个覆盖生命周期内永不重记**（即使工具或 qBittorrent 重启）。
 - `last_*`：最近一次下发前服务端实际值 / 已确认的我方写入值。
 - `pending_*`：**下发前预先持久化**的待写目标值；无待写操作时 `None`。
 
 `OverrideSession(client, state_path=None)`：
+
 - **启动加载**：`__init__` 时若 `state_path` 存在会读取并严格校验字段合法性；若 `active=True` 且 `base_url` 与 `client.base_url` 一致，自动载入 `self.current`。因此新进程重启后直接 `close()` 或 `restore()` 即可恢复上次未撤销的覆盖；重启后继续 `apply()` 也复用原 `baseline_*`，**绝不重记 baseline**。若 `active=True` 记录的 `base_url` 与客户端不符，抛 `OverrideConflict`；状态文件损坏抛 `OverrideError`（或文件 `OSError`），不修改该文件也不写 qBittorrent。
 - **`apply(ip, port, *, expected_listen_port=None, bind_ip=None) -> AnnounceOverride`**：
   1. 前置能力与绑定检查（失败抛 `CapabilityError`，不触碰状态和设置）：除 `check_capabilities`（含代理、匿名模式、libtorrent ≥ 2.0.11）外，直接调用 `apply()` 也强制执行与维护器相同的网卡绑定兼容检查（`binding_compatibility_gaps`，规则见 4.4；`bind_ip` 用于声明探测/绑定使用的本地 IP，**不提供任何绕过网卡/代理/匿名限制的开关**）。
@@ -244,6 +249,7 @@ with PunchManager(client, state_path="punch_state.json") as mgr:
 - **`probe_fn` 明确签名契约**：`PunchManager(client, ..., probe_fn=...)` 注入的回调必须满足 `probe_fn(servers, **kwargs) -> ConsistencyResult`。其中 `kwargs` 是传给 `PunchManager.probe()` 的关键字参数（以及自动补入的 `allow_non_loopback`）。返回值必须是 `ConsistencyResult` 实例，否则抛 `TypeError`；回调抛出的异常由调用方或 `MappingMaintainer.step()` 处理。
 
 `MappingMaintainer`（周期映射维护与失效恢复）：
+
 ```python
 maint = MappingMaintainer(
     mgr, ["127.0.0.1:13478", "127.0.0.1:13479"],
@@ -262,6 +268,7 @@ maint.close()  # 或直接 with MappingMaintainer(...) as maint:
 ```
 
 `step()` 决策顺序：
+
 1. **探测前预检**（不通过则**绝不调用 probe**）：读取 `preferences` 与 `buildInfo` 做能力检查（匿名模式、代理、libtorrent 版本、`listen_port`/`expected_listen_port`、`announce_*` 字段类型）及 `current_interface_address`/`current_network_interface` 绑定兼容性检查。
    - 无活跃覆盖：返回 `action="refused", code="precondition_gap"`。
    - 有活跃覆盖：撤销该覆盖；恢复成功返回 `action="restored", code="precondition_lost_restored"`；恢复失败/不完整返回 `action="refused", code="restore_incomplete"`（保留重试记录）。
@@ -271,6 +278,7 @@ maint.close()  # 或直接 with MappingMaintainer(...) as maint:
 5. **下发更新**：调用 `apply_candidate`。若 `attempt.applied=True` -> `applied` / `applied`。若更新失败（`applied=False`）：若当前仍存在活跃覆盖（旧覆盖可能已不可信，或刚部分写入），撤销它——成功返回 `action="restored", code="update_failed_restored"`（`outcome.attempt` 保留原失败详情），恢复失败返回 `action="refused", code="restore_incomplete"`；若当前无活跃覆盖，返回 `action="refused", code=attempt.code`。若 `apply_candidate` 抛出未捕获异常，同样先撤销活跃覆盖再原样重抛。
 
 `run()` 行为：
+
 - **返回值**：`int`，表示实际完成的 `step()` 次数（ticks）。
 - 用注入的 `clock()` 与 `sleep_fn(delay)` 控制间隔；`max_ticks` 或 `stop_event` 控制停止；假时钟不前进时重置基准避免自旋。
 - `restore_on_exit=True`（默认）：正常退出循环时若仍有活跃覆盖则调用 `restore()`（恢复不完整抛 `OverrideError`，保留重试记录）；若循环内已有异常传播，则尽力撤销活跃覆盖并把恢复失败信息 `add_note` 到原异常上，**绝不掩盖原异常**。

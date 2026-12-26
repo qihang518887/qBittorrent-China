@@ -1,3 +1,6 @@
+# Preserve captured router output byte-for-byte; these are not source files.
+exclude: ^qbt-punch/tests/openwrt/results/[^/]+/(summary\.json|nft-[^/]+\.txt)$
+
 repos:
   - repo: local
     hooks:
