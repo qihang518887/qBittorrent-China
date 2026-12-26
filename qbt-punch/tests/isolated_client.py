@@ -180,7 +180,7 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
             worker.join(2)
 
 
-def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None):
+def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -253,6 +253,9 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
     wait_for(ready, 'local Web API unavailable')
     require(prefs()['announce_port'] == 0, 'non-default baseline')
     configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
+    if mode == '--renewal':
+        # Five distinct fixtures must announce; the fourth otherwise queues behind three seeds.
+        configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
     if mode == '--renewal':
         verify_idle_renewal(root, QBittorrentWebClient(origin), inner, baseline, check, query, 18080)
@@ -292,6 +295,29 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                                      for c in hop.connections[start:]), 'handshake bypassed a hop')
             print('two-hop handshake', forward.public_port, '->', inner.public_port, '-> 18080', flush=True)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
+            if mode == '--native-idle':
+                sink, source = idle
+                sink.settimeout(13)
+                for tick in (1, 2):
+                    conn, peer = sink.accept()
+                    with conn:
+                        elapsed = time.monotonic() - applied_at
+                        require(abs(elapsed - tick * 10) < 2, 'wrong heartbeat interval')
+                        require(peer == ('127.0.0.1', source), 'wrong native heartbeat source')
+                        conn.settimeout(2)
+                        with conn.makefile('rb') as request:
+                            require(request.readline(128) == b'HEAD / HTTP/1.1\r\n', 'unexpected heartbeat')
+                            require(request.readline(128) == b'Host: 127.0.0.1\r\n', 'unexpected host')
+                            require(request.readline(128) == b'Connection: close\r\n', 'missing close')
+                            require(request.readline(128) == b'\r\n', 'unexpected header')
+                        status = b'204 No Content' if tick == 1 else b'503 Unavailable'
+                        conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\n\r\n')
+                        print('native same-source heartbeat', tick, round(elapsed, 2), status, flush=True)
+                channel.settimeout(4)
+                require(stream.read(1) == b'', 'failed heartbeat did not revoke')
+                check('heartbeat-restored', 18080)
+                require(prefs()['announce_port'] == 0, 'heartbeat changed preferences')
+                return
             if mode == '--user-edit':
                 with Forwarder(('127.0.0.1', 18080)) as manual:
                     configure(announce_port=manual.public_port)
@@ -329,7 +355,7 @@ def main():
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
-            socket.socket() as verifier, \
+            socket.socket() as verifier, socket.socket() as sink, \
             StunServer(mapping=('127.0.0.1', forward.public_port)) as stun:
         root = Path(temp)
         config = root / 'qBittorrent/config/qBittorrent.conf'
@@ -339,7 +365,12 @@ def main():
         require(len(sys.argv) in (3, 4), 'unexpected arguments')
         mode = sys.argv[3] if len(sys.argv) == 4 else None
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
-                         '--restricted', '--no-forward', '--inner-loss', '--renewal'), 'unknown test mode')
+                         '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle'), 'unknown test mode')
+        idle = None
+        if mode == '--native-idle':
+            sink.bind(('127.0.0.1', 0))
+            sink.listen(2)
+            env['QBT_CHINA_TEST_IDLE_PORT'] = str(sink.getsockname()[1])
         native = mode not in (None, '--renewal')
         if native:
             verifier.bind(('127.0.0.1', 0))
@@ -348,12 +379,13 @@ def main():
             env.update(QBT_CHINA_OBSERVE_IPV4='127.0.0.1', QBT_CHINA_TEST_SOURCE_PORT=str(free_port()),
                        QBT_CHINA_TEST_STUN_PORT=str(stun.server_address[1]),
                        QBT_CHINA_TEST_VERIFY_PORT=str(verifier.getsockname()[1]))
+            idle = (sink, int(env['QBT_CHINA_TEST_SOURCE_PORT']))
         args = [str(binary), '--profile=' + temp, '--confirm-legal-notice', '--webui-port=18081',
                 '--torrenting-port=18080']
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward, verifier if native else None, mode, inner)
+                exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle)
                 if native:
                     require(stun.connection_count == 1, 'expected one native probe')
                     probe, = stun.state.connections

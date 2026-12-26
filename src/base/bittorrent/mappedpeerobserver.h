@@ -27,7 +27,7 @@ namespace BitTorrent
         void startSample();
         void finishSample();
         void reset();
-        void verifyLoopback(quint16 candidate);
+        void verifyLoopback(quint16 candidate, quint16 source);
 
         Session *m_session;
         const QHostAddress m_address;

@@ -7,6 +7,7 @@
 #include <QNetworkInterface>
 #include <QNetworkProxy>
 #include <QPointer>
+#include <QTcpSocket>
 #include <QUuid>
 
 #include "base/logger.h"
@@ -58,12 +59,12 @@ void MappedPeerObserver::startSample()
         {
             m_probeStarted = true;
             const auto guard = [this, port] { return (m_session->port() == port) && m_eligible(m_address); };
-            auto *probe = new LoopbackStun(this, guard, [this](const LoopbackStun::Result result)
+            auto *probe = new LoopbackStun(this, guard, [this, source](const LoopbackStun::Result result)
             {
                 LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
                               : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
                 if (result && (result->ip == 0x7f000001U))
-                    verifyLoopback(result->port);
+                    verifyLoopback(result->port, source);
             });
             probe->start(source, server);
         }
@@ -95,7 +96,7 @@ void MappedPeerObserver::startSample()
         finishSample();
 }
 
-void MappedPeerObserver::verifyLoopback(const quint16 candidate)
+void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 source)
 {
 #ifdef Q_OS_LINUX
     // CI helper only: never trust this protocol on a networked host. The verifier
@@ -124,7 +125,7 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate)
         if (!allowed() || (channel->write(ticket) != ticket.size()))
             channel->abort();
     });
-    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline]
+    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline, source]
     {
         if (!channel->canReadLine() && (channel->bytesAvailable() < ticket.size()))
             return;
@@ -137,6 +138,49 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate)
         m_applyPort(candidate);
         deadline->start(30000);
         channel->write("applied\n");
+
+        // Idle test only. Never extend the verification deadline based on an outbound reply.
+        const auto sink = qEnvironmentVariable("QBT_CHINA_TEST_IDLE_PORT").toUShort();
+        if (!sink || (sink == source) || (sink == candidate) || (sink == m_port))
+            return;
+        auto *timer = new QTimer(channel);
+        timer->setTimerType(Qt::PreciseTimer);
+        connect(timer, &QTimer::timeout, channel, [this, channel, source, sink, allowed]
+        {
+            if (!m_testPortActive || !allowed())
+            {
+                channel->abort();
+                return;
+            }
+            auto *beat = new QTcpSocket(channel);
+            beat->setProxy(QNetworkProxy::NoProxy);
+            beat->setReadBufferSize(1024);
+            connect(beat, &QTcpSocket::connected, beat, [beat, channel, allowed]
+            {
+                const QByteArray request = QByteArrayLiteral("HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+                if (!allowed() || (beat->write(request) != request.size()))
+                    channel->abort();
+            });
+            connect(beat, &QTcpSocket::errorOccurred, beat, [channel](const QAbstractSocket::SocketError error)
+            {
+                if (error != QAbstractSocket::RemoteHostClosedError)
+                    channel->abort();
+            });
+            connect(beat, &QTcpSocket::disconnected, beat, [beat, channel, allowed]
+            {
+                if (!allowed() || (beat->readAll() != "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"))
+                    channel->abort();
+                beat->deleteLater();
+            });
+            QTimer::singleShot(3000, beat, [channel] { channel->abort(); });
+            if (!beat->bind(QHostAddress::LocalHost, source, QAbstractSocket::DontShareAddress))
+            {
+                channel->abort();
+                return;
+            }
+            beat->connectToHost(QHostAddress::LocalHost, sink);
+        });
+        timer->start(10000);
     });
     connect(channel, &QTcpSocket::disconnected, this, [this, channel]
     {
@@ -152,6 +196,7 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate)
     channel->connectToHost(QHostAddress::LocalHost, verifier);
 #else
     Q_UNUSED(candidate)
+    Q_UNUSED(source)
 #endif
 }
 
