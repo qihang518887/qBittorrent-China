@@ -14,6 +14,15 @@ namespace BitTorrent::Stun
         bool operator==(const Mapping &) const = default;
     };
 
+    // Invalid lengths go straight to the parser for rejection, never wait for EOF.
+    inline bool needsMoreData(const std::string_view data)
+    {
+        if (data.size() < 20)
+            return true;
+        const auto length = (static_cast<unsigned char>(data[2]) << 8) | static_cast<unsigned char>(data[3]);
+        return ((length % 4) == 0) && (data.size() < (20U + length));
+    }
+
     // Parse exactly one completed RFC 8489 Binding success response, not a TCP prefix.
     inline std::optional<Mapping> parseBinding(const std::string_view data, const std::string_view transaction)
     {

@@ -27,7 +27,9 @@ private slots:
         QTest::addColumn<int>("mode");
         QTest::newRow("valid fragmented reply") << 0;
         QTest::newRow("wrong transaction") << 1;
-        QTest::newRow("missing EOF") << 2;
+        QTest::newRow("valid reply without EOF") << 2;
+        QTest::newRow("truncated reply with EOF") << 7;
+        QTest::newRow("incomplete reply timeout") << 8;
         QTest::newRow("guard withdrawn") << 3;
         QTest::newRow("guard denied") << 4;
         QTest::newRow("source busy") << 5;
@@ -74,8 +76,8 @@ private slots:
             ++callbacks;
             result = value;
         });
-        probe.start(source, server.serverPort(), (mode == 2) ? 1000 : 4000);
-        if ((mode < 4) || (mode == 6))
+        probe.start(source, server.serverPort(), (mode == 8) ? 1000 : 4000);
+        if ((mode != 4) && (mode != 5))
         {
             QTRY_VERIFY(server.hasPendingConnections());
             QTcpSocket *peer = server.nextPendingConnection();
@@ -98,16 +100,30 @@ private slots:
             QCOMPARE(callbacks, 0);
             if (mode == 3)
                 allowed = false;
+            if ((mode == 7) || (mode == 8))
+                reply.chop(1);
             peer->write(reply.mid(7));
-            if (mode != 2)
+            if ((mode != 2) && (mode != 8))
                 peer->disconnectFromHost();
         }
         QTRY_COMPARE(callbacks, 1);
-        QCOMPARE(result.has_value(), (mode == 0) || (mode == 6));
+        QCOMPARE(result.has_value(), (mode == 0) || (mode == 2) || (mode == 6));
         if (result)
         {
             QCOMPARE(result->ip, 0xcb007101U);
             QCOMPARE(result->port, 45650);
+            if ((mode == 2) || (mode == 6))
+            {
+                QTcpServer sink;
+                sink.setProxy(QNetworkProxy::NoProxy);
+                QVERIFY(sink.listen(QHostAddress::LocalHost));
+                QTcpSocket next;
+                next.setProxy(QNetworkProxy::NoProxy);
+                QVERIFY(next.bind(QHostAddress::LocalHost, source, QAbstractSocket::ReuseAddressHint));
+                next.connectToHost(QHostAddress::LocalHost, sink.serverPort());
+                QTRY_VERIFY(sink.hasPendingConnections());
+                QCOMPARE(sink.nextPendingConnection()->peerPort(), source);
+            }
         }
         probe.start(source, server.serverPort());
         QTest::qWait(10);

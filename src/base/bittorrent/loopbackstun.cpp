@@ -30,15 +30,16 @@ LoopbackStun::LoopbackStun(QObject *parent, Guard guard, Callback callback)
     connect(&m_socket, &QTcpSocket::readyRead, this, [this]
     {
         m_response += m_socket.readAll();
-        if ((m_response.size() > 65552) || !m_guard())
+        if (!m_guard())
+        {
             finish({});
+            return;
+        }
+        const std::string_view data {m_response.constData(), static_cast<std::size_t>(m_response.size())};
+        if (!Stun::needsMoreData(data))
+            finish(Stun::parseBinding(data, {m_request.constData() + 8, 12}));
     });
-    connect(&m_socket, &QTcpSocket::disconnected, this, [this]
-    {
-        // Wait for remote EOF so the next heartbeat can bind the same source port.
-        if (m_callback)
-            finish(Stun::parseBinding({m_response.constData(), static_cast<std::size_t>(m_response.size())}, {m_request.constData() + 8, 12}));
-    });
+    connect(&m_socket, &QTcpSocket::disconnected, this, [this] { finish({}); });
 }
 
 LoopbackStun::~LoopbackStun()

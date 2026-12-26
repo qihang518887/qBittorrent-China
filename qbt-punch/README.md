@@ -8,7 +8,7 @@
 
 该模式不发 STUN、不创建转发、不改 Tracker 设置。端口相同不能证明走了指定的 NAT 映射，日志不等于公网入口验证通过。
 
-另有回环测试入口：仅在观察地址为 `127.0.0.1` 时，同时设置 `QBT_CHINA_TEST_SOURCE_PORT` 和 `QBT_CHINA_TEST_STUN_PORT`，才会向本机测试服务发起一次 TCP STUN。源端口可与 BT 监听端口相同，测试服务端口必须与两者不同。服务端需在 3 秒内返回匹配的 IPv4 结果并关闭连接。单独探测不会修改汇报。
+另有回环测试入口：仅在观察地址为 `127.0.0.1` 时，同时设置 `QBT_CHINA_TEST_SOURCE_PORT` 和 `QBT_CHINA_TEST_STUN_PORT`，才会向本机测试服务发起一次 TCP STUN。源端口可与 BT 监听端口相同，测试服务端口必须与两者不同。原生探测在 3 秒内收到完整且匹配的 IPv4 响应即可解析，不要求服务端先关闭连接。后续能否重绑同一源端口另行验证。单独探测不会修改汇报。
 
 Windows 工作流在编译 libtorrent 前应用 [监听补丁](../patches/libtorrent/windows-tcp-port-reuse.patch)。普通 IPv4 TCP 监听改为复用，即使未开启探测也不再独占；IPv6、SSL 监听与 UDP 不改。移除工作流的补丁应用和退出检查、重新构建即可恢复原依赖行为。Windows 仅验证回环探测，不启用 Linux 测试验证器。
 

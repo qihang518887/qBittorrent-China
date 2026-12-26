@@ -35,7 +35,6 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 ### 双跳转发及保活
 
 - [真实分片对照](https://github.com/qihang518887/qBittorrent-China/actions/runs/51939982742/job/160588106363)：独立 Peer 从 Tracker 取回端点并校验分片内容。外部维护器根据转发器两跳记录跳过一次保活，直接连接同一监听器传输分片后仍需保活。停发后 46769 过期，恢复 18080，新端口 43907 重新握手，退出恢复 18080。不是客户端独立识别映射路径。
-
 - [真实客户端与外部维护器](https://github.com/qihang518887/qBittorrent-China/actions/runs/51937806999/job/160581286654)：测试脚本 `47948826e`，Linux 包 `70b95fa24`。同源保活三次，停发 17 秒后拒绝旧入口，Tracker 端口依次为 44513 → 18080 → 41103 → 18080，换端口前重新取得握手证据。只在该临时配置关闭做种排队，避免第四个合成种子等待上传名额。
 - [客户端自身的空闲保活](https://github.com/qihang518887/qBittorrent-China/actions/runs/51937809803/job/160581350271)：Linux `47948826e` 仅在隔离验证中额外指定 `QBT_CHINA_TEST_IDLE_PORT`。第 10 秒和第 20 秒从同一个 STUN 源端口连接本机替身，依次收到 204 和 503。第二次失败后无需等到 30 秒到期，Tracker 已恢复 18080 并通过握手。
 - 两个 TCP 转发器分别模拟入口允许与阻断，不模拟内核源地址转换。客户端的回环空闲测试没有实现真实网关发现、活跃流免保活或跨目标公网验证。外部维护器的重探不等于客户端已有内置重探。
