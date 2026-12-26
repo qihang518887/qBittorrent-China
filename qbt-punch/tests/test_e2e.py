@@ -31,7 +31,7 @@ from support.fake_qbt import FakeQBittorrent  # noqa: E402
 from support.forwarder import Forwarder  # noqa: E402
 from support.harness import TempSandbox  # noqa: E402
 from support.stun_server import StunCluster  # noqa: E402
-from support.tracker import FakeAnnouncer, FakeTracker  # noqa: E402
+from support.tracker import FakeAnnouncer, FakeTracker, discover_seeds  # noqa: E402
 
 from qbt_punch.manager import EntryVerification, MappingMaintainer, PunchManager  # noqa: E402
 from qbt_punch.override import load_state, restore_from_state  # noqa: E402
@@ -60,12 +60,12 @@ class E2ECase(unittest.TestCase):
         # Two STUN servers both report the same simulated NAT mapping = the forwarder port.
         self.stun = StunCluster(2, mapping=("127.0.0.1", self.fwd.public_port))
         self.addCleanup(self.stun.close)
-        self.tracker = FakeTracker()
+        self.tracker = FakeTracker(track_seeds=True)
         self.addCleanup(self.tracker.close)
         self.client = QBittorrentWebClient(self.qbt.base_url)
         self.state = self.box.path("state/override.json")
         self.announcer = FakeAnnouncer(self.qbt, self.tracker.announce_url,
-                                       info_hash=self.info_hash.hex())
+                                        peer_id='-FB0011-abcdefghijkl', info_hash=self.info_hash.hex())
         self.candidate = ("127.0.0.1", self.fwd.public_port)
 
     # ------------------------------------------------------------- verification
@@ -130,9 +130,11 @@ class StandInEndToEndTests(E2ECase):
             self.assertEqual((rec.reported_ip, rec.reported_port), self.candidate)
 
             # --- 5. uninvolved peer: only uses the tracker reply peers
-            self.tracker.add_peer(*self.candidate)
-            reply = self.announcer.announce()
-            peers = reply["peers"]
+            def discover(info_hash):
+                return discover_seeds(self.tracker.announce_url, info_hash, PEER_B, 50501)
+
+            self.assertEqual(discover(b'x' * 20), [])
+            peers = discover(self.info_hash)
             self.assertEqual(peers, [self.candidate])
             attempt = bt_handshake_connect(peers[0], self.info_hash, PEER_B, timeout=1.5)
             self.assertTrue(attempt.ok, attempt.error)
@@ -142,6 +144,8 @@ class StandInEndToEndTests(E2ECase):
             #        the same mapping, but independent inbound verification fails, so the
             #        override must be revoked as entry_unverified_restored.
             self.fwd.block()
+            stale, = discover(self.info_hash)
+            self.assertFalse(bt_handshake_connect(stale, self.info_hash, PEER_B, timeout=1.5).ok)
             self.tracker.announces.clear()
             ver_lost = self.independent_verify(cons)
             self.assertIsNotNone(ver_lost)
@@ -164,6 +168,7 @@ class StandInEndToEndTests(E2ECase):
             # --- 7. announce reverted to baseline (port 0 -> listen port, no ip)
             rec2 = self.announce_and_handshake("after revoke")
             self.assertEqual((rec2.reported_ip, rec2.reported_port), ("", self.listener.port))
+            self.assertEqual(discover(self.info_hash), [('127.0.0.1', self.listener.port)])
 
             # --- 8. recovery: mapping reachable again -> re-applied, baseline still original
             self.tracker.announces.clear()
@@ -176,9 +181,9 @@ class StandInEndToEndTests(E2ECase):
             self.assertEqual((rec3.reported_ip, rec3.reported_port), self.candidate)
 
             # --- 9. real handshake still works through recovered endpoint
-            self.tracker.add_peer(*self.candidate)
-            reply3 = self.announcer.announce()
-            again = bt_handshake_connect(reply3["peers"][0], self.info_hash, PEER_B, timeout=1.5)
+            recovered, = discover(self.info_hash)
+            self.assertEqual(recovered, self.candidate)
+            again = bt_handshake_connect(recovered, self.info_hash, PEER_B, timeout=1.5)
             self.assertTrue(again.ok, again.error)
 
             # --- 10. exit restores baseline

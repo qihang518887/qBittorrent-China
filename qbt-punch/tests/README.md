@@ -38,6 +38,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 - `forwarder.py`：可控 TCP 转发（`block()`/`unblock()`），模拟 NAT 端口映射与失效。**它是端口转发，不是 TCP 打洞。**
 - `fake_qbt.py`：假 qBittorrent Web API，偏好写盘持久化，可注入 4xx/5xx、写入不生效、写坏值、401 过期、无 SID Cookie 等故障。
 - `tracker.py`：本地 HTTP Tracker（记录 announce 的 `ip`/`port`，返回 compact peer 列表）；`FakeAnnouncer` 按 `loadLTSettings()` 语义（`announce_port==0` 用 `listen_port`）发出 announce。
+- `test_e2e.py`：在 `track_seeds=True` 下，Tracker 只从做种方 HTTP 来源和汇报端口登记入口，按 info hash 隔离。独立下载方不接收候选端点，单独查询 Tracker 后发起握手。测试覆盖旧入口断开、撤销后端口更新及恢复后握手；发出汇报的仍是替身，不代表 libtorrent 实测。
 - `bt_peer.py`：BEP-3 握手监听端（替代 qBittorrent 的 BT 入站端口）+ 独立 Peer 握手客户端。
 
 ## 覆盖内容
@@ -48,9 +49,9 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 - **门禁与维护**：未验证/仅单对端/候选不符时不写；旧 libtorrent、代理、匿名模式、`listen_port` 不符时拒绝；用户中途改动 → `concurrent_setting_change`；维护器 `applied → mapping_lost_restored → 恢复后重放（基线不变）`；超时/冲突/复验失败/复验抛异常/探针抛异常；匿名/代理/网卡绑定变化**先停探测再撤销**；`run()` 用注入时钟、`stop_event`、异常不被 restore 掩盖、退出恢复不完整抛 `OverrideError`。
 - **CLI**：`probe` 退出码 0/2，`check` 0/2，`restore` 0/1/2；错误走 stderr JSON 且无 traceback。
 
-## 当前状态：全部通过
+## 如何核对结果
 
-`py -m unittest discover -s tests -t .` → **174/174 通过**（连续两次独立运行）；`py -m tests.run` → 175/175（其中 `test_duplicate_spelling_is_deduplicated` 同时计入单元层）。
+使用 `py -m unittest discover -s tests -t .` 核对当前提交。分层运行 `py -m tests.run` 时，部分用例可能跨层重复计入，不要把分层计数相加作为总数。
 
 历轮发现的缺口均已被修复并有回归锁定：
 
