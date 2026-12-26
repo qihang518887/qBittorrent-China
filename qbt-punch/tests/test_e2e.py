@@ -98,6 +98,25 @@ class E2ECase(unittest.TestCase):
 
 
 class StandInEndToEndTests(E2ECase):
+    def test_isolated_runner_lease_sequence_with_standins(self):
+        from tests.isolated_client import verify_and_restore
+
+        def query(info_hash):
+            return discover_seeds(self.tracker.announce_url, info_hash, PEER_B, 50501)
+
+        def check(label, expected_port):
+            self.announcer.announce()
+            peers = query(self.info_hash)
+            self.assertEqual(peers, [('127.0.0.1', expected_port)], label)
+            self.assertTrue(bt_handshake_connect(peers[0], self.info_hash, PEER_B).ok)
+            return self.info_hash
+
+        check('baseline', self.listener.port)
+        verify_and_restore(self.box.root, self.client, self.fwd, self.info_hash, check, query,
+                           self.listener.port)
+        self.assertEqual(self.qbt.prefs['announce_port'], 0)
+        self.assertEqual(len(self.qbt.preference_writes), 2)
+
     def test_probe_verify_announce_handshake_revoke_recover(self):
         # --- baseline: announce_port=0 -> listen port, no announce ip override
         base_ip, base_port, _ = self.qbt.effective_announce()

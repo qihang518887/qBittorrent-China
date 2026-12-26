@@ -11,9 +11,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from qbt_punch.lease import LeaseMaintainer
+from qbt_punch.manager import EntryVerification, PunchManager
+from qbt_punch.webapi import QBittorrentWebClient
 from tests.support.bt_peer import bt_handshake_connect
 from tests.support.forwarder import Forwarder
-from tests.support.tracker import FakeTracker, discover_seeds
+from tests.support.harness import free_port
+from tests.support.stun_server import StunServer
+from tests.support.tracker import FakeAnnouncer, FakeTracker, discover_seeds
 
 
 def require(condition, message):
@@ -34,6 +39,54 @@ def fixture(directory, label, url):
     torrent = directory / (label + '.torrent')
     torrent.write_bytes(b'd8:announce' + blob(url.encode()) + b'4:info' + info + b'e')
     return torrent, hashlib.sha1(info).digest()
+
+
+def verify_and_restore(root, client, forward, baseline_hash, check, query, listen_port):
+    # The isolated candidate directory is separate from the client's real tracker.
+    # A bootstrap announce can never satisfy the post-apply assertion.
+    def verify(result, generation):
+        endpoint = (result.candidate.ip, result.candidate.port)
+        require(endpoint == ('127.0.0.1', forward.public_port), 'unexpected STUN result')
+
+        class Candidate:
+            def effective_announce(self):
+                return (*endpoint, None)
+
+        with FakeTracker(track_seeds=True) as directory:
+            FakeAnnouncer(Candidate(), directory.announce_url, peer_id='-CD0001-abcdefghijkl',
+                          info_hash=baseline_hash.hex()).announce()
+            discovered = discover_seeds(directory.announce_url, baseline_hash, b'-CV0001-abcdefghijkl', 51002)
+            require(discovered == [endpoint], 'candidate discovery mismatch')
+            attempt = bt_handshake_connect(discovered[0], baseline_hash, b'-CV0001-abcdefghijkl')
+            if not attempt.ok:
+                return None
+        return EntryVerification(*endpoint, True, True, 'isolated candidate handshake', generation=generation)
+
+    active_hash = None
+
+    def healthy(lease):
+        if active_hash is None:
+            return forward.public_port == lease.public_port
+        peers = query(active_hash)
+        require(peers == [(lease.public_ip, lease.public_port)], 'stale tracker entry missing')
+        return bt_handshake_connect(peers[0], active_hash, b'-CI0002-abcdefghijkl').ok
+
+    def unexpected(_):
+        raise AssertionError('revocation must precede traffic and heartbeat checks')
+
+    manager = PunchManager(client, state_path=str(root / 'lease.json'))
+    with StunServer(mapping=('127.0.0.1', forward.public_port)) as stun, LeaseMaintainer(
+            manager, stun.server_address, bind_ip='127.0.0.1', source_port=free_port(), listen_port=listen_port,
+            verifier=verify, healthy=healthy, peer_active=unexpected, heartbeat=unexpected) as loop:
+        applied = loop.step()
+        require(applied.action == 'applied', applied.detail)
+        active_hash = check('override', forward.public_port)
+        forward.block()
+        restored = loop.step()
+        require(restored.action == 'restored' and restored.code == 'lease_restored', restored.detail)
+        require(not manager.has_active_override(), 'active lease after loss')
+        require(stun.connection_count == 1, 'unexpected repeat probe')
+        check('restored', listen_port)
 
 
 def exercise(root, process, tracker, forward):
@@ -96,17 +149,9 @@ def exercise(root, process, tracker, forward):
     wait_for(ready, 'local Web API unavailable')
     require(prefs()['announce_port'] == 0, 'non-default baseline')
     configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
-    check('baseline', 18080)
-    try:
-        configure(announce_port=forward.public_port)
-        info_hash = check('override', forward.public_port)
-        forward.block()
-        stale, = query(info_hash)
-        require(not bt_handshake_connect(stale, info_hash, b'-CI0002-abcdefghijkl').ok,
-                'blocked entry unexpectedly reachable')
-    finally:
-        configure(announce_port=0)
-    check('restored', 18080)
+    baseline = check('baseline', 18080)
+    verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
+    require(prefs()['announce_port'] == 0 and prefs()['announce_ip'] == '', 'baseline not restored')
 
 
 def main():
