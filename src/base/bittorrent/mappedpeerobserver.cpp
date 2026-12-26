@@ -90,14 +90,36 @@ void MappedPeerObserver::startSample()
 
 void MappedPeerObserver::probeLoopback(const quint16 source, const quint16 server, const std::function<bool ()> &guard)
 {
-    auto *probe = new LoopbackStun(this, guard, [this, source](const LoopbackStun::Result result)
+    const bool dual = qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT");
+    const auto second = qEnvironmentVariable("QBT_CHINA_TEST_SECOND_STUN_PORT").toUShort();
+    if (dual && (!second || (second == source) || (second == m_port)))
+        return;
+
+    const auto complete = [this, source](const LoopbackStun::Result result)
     {
         LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
                       : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
         if (result && (result->ip == 0x7f000001U))
             verifyLoopback(result->port, source);
+    };
+    auto *probe = new LoopbackStun(this, guard, [this, source, guard, second, complete](const LoopbackStun::Result first)
+    {
+        if (!second || !first)
+        {
+            complete(first);
+            return;
+        }
+        // The first socket has been closed. Rebind exactly the same source, never fall back to one sample.
+        auto *next = new LoopbackStun(this, guard, [first, complete](const LoopbackStun::Result result)
+        {
+            if (result && (result != first))
+                LogMsg(QStringLiteral("[qbt-punch] 两个 STUN 目标返回不同映射，已停止验证"), Log::WARNING);
+            else
+                complete(result);
+        });
+        next->start(source, second, 3000, LoopbackStun::Target::Second);
     });
-    probe->start(source, server);
+    probe->start(source, server, 3000, dual ? LoopbackStun::Target::First : LoopbackStun::Target::Local);
 }
 
 void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 source)

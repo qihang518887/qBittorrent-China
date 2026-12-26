@@ -48,7 +48,7 @@ LoopbackStun::~LoopbackStun()
     m_socket.abort();
 }
 
-void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, const int timeoutMs)
+void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, const int timeoutMs, const Target target)
 {
     if (!m_callback || !m_request.isEmpty())
         return;
@@ -71,7 +71,9 @@ void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, con
         return;
     }
     m_timeout.start(timeoutMs);
-    m_socket.connectToHost(QHostAddress::LocalHost, serverPort);
+    const QHostAddress destination((target == Target::First) ? 0x7f000002U
+        : (target == Target::Second) ? 0x7f000003U : 0x7f000001U);
+    m_socket.connectToHost(destination, serverPort);
 }
 
 void LoopbackStun::finish(Result result)

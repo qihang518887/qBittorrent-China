@@ -12,6 +12,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from qbt_punch.webapi import QBittorrentWebClient
 from tests.support.bt_peer import bt_handshake_connect
 from tests.support.forwarder import Forwarder
 from tests.support.harness import free_port
-from tests.support.stun_server import StunServer
+from tests.support.stun_server import Behaviour, StunServer
 from tests.support.tracker import FakeAnnouncer, FakeTracker, discover_seeds
 
 
@@ -318,7 +319,12 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         # Five distinct fixtures must announce; the fourth otherwise queues behind three seeds.
         configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
-    if mode == '--renewal':
+    if mode in ('--conflict', '--silent'):
+        # Wait through the first 10 s tick and the second request's 3 s deadline.
+        require(not select.select([verifier], [], [], 16)[0], 'unconfirmed mapping reached verifier')
+        check(mode[2:] + '-unchanged', 18080)
+        require(prefs()['announce_port'] == 0, 'unconfirmed mapping changed preferences')
+    elif mode == '--renewal':
         verify_idle_renewal(root, QBittorrentWebClient(origin), inner, baseline, check, query, 18080, transfer=True)
     elif verifier is None:
         verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
@@ -444,21 +450,31 @@ def main():
     require(os.stat('/proc/self/ns/net').st_ino != int(sys.argv[2]), 'missing network namespace')
     require([name for _, name in socket.if_nameindex()] == ['lo'], 'loopback only')
     binary = Path(sys.argv[1]).resolve(strict=True)
+    require(len(sys.argv) in (3, 4), 'unexpected arguments')
+    option = sys.argv[3] if len(sys.argv) == 4 else ''
+    dual = option.startswith('--dual-')
+    mode = ('--' + option[7:]) if dual else (option or None)
+    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted'), 'unknown dual mode')
+    require(dual or mode not in ('--conflict', '--silent'), 'second target required')
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
             Forwarder(inner.endpoint) as replacement, \
-            StunServer(mapping=lambda peer, index: (forward if index == 0 else replacement).endpoint) as stun:
+            StunServer('127.0.0.2' if dual else '127.0.0.1',
+                       mapping=lambda peer, index: (forward if index == 0 else replacement).endpoint) as stun, \
+            (StunServer('127.0.0.3', mapping=replacement.endpoint if mode == '--conflict' else stun.mapping,
+                        behaviour=Behaviour.SILENT if mode == '--silent' else Behaviour.ECHO)
+             if dual else nullcontext()) as second:
         root = Path(temp)
         config = root / 'qBittorrent/config/qBittorrent.conf'
         config.parent.mkdir(parents=True)
         config.write_text('[Preferences]\nWebUI\\Address=127.0.0.1\nWebUI\\LocalHostAuth=false\n')
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
-        require(len(sys.argv) in (3, 4), 'unexpected arguments')
-        mode = sys.argv[3] if len(sys.argv) == 4 else None
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay', '--anonymous'), 'unknown test mode')
+                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent'), 'unknown test mode')
+        if dual:
+            env['QBT_CHINA_TEST_SECOND_STUN_PORT'] = str(second.server_address[1])
         retry = mode in ('--reprobe', '--replay')
         if retry or mode in ('--user-edit', '--anonymous'):
             env['QBT_CHINA_TEST_REPROBE'] = '1'
@@ -487,7 +503,15 @@ def main():
                     for probe in stun.state.connections:
                         require(probe.answered and probe.peer == ('127.0.0.1', int(env['QBT_CHINA_TEST_SOURCE_PORT'])),
                                 'native STUN did not use the designated source')
-                    print(mode, stun.connection_count, 'native probes from the designated source', flush=True)
+                    if dual:
+                        require(second.connection_count == stun.connection_count, 'missing or repeated second probe')
+                        for first, other in zip(stun.state.connections, second.state.connections):
+                            require(other.peer == first.peer and other.request_type == 1 and not other.error,
+                                    'invalid second request or source changed')
+                            require(other.answered == (mode != '--silent'), 'wrong second response behaviour')
+                            require(other.transaction_id != first.transaction_id, 'transaction reused')
+                        require(not select.select([verifier], [], [], 0)[0], 'unexpected pending verification')
+                    print(option, stun.connection_count, 'native rounds from the designated source', flush=True)
             finally:
                 process.terminate()
                 try:

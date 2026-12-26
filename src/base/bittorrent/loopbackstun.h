@@ -21,7 +21,8 @@ namespace BitTorrent
 
         LoopbackStun(QObject *parent, Guard guard, Callback callback);
         ~LoopbackStun() override;
-        void start(quint16 sourcePort, quint16 serverPort, int timeoutMs = 3000);
+        enum class Target { Local, First, Second };
+        void start(quint16 sourcePort, quint16 serverPort, int timeoutMs = 3000, Target target = Target::Local);
 
     private:
         void finish(Result result);
