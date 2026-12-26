@@ -7,6 +7,7 @@
 #include <QPointer>
 
 #include "base/logger.h"
+#include "loopbackstun.h"
 #include "peerinfo.h"
 #include "session.h"
 #include "torrent.h"
@@ -43,6 +44,23 @@ void MappedPeerObserver::startSample()
         reset();
         m_port = port;
         m_activity.emplace(m_address.toIPv4Address(), static_cast<quint16>(port));
+    }
+
+    if (!m_probeStarted && (m_address == QHostAddress::LocalHost))
+    {
+        const auto source = qEnvironmentVariable("QBT_CHINA_TEST_SOURCE_PORT").toUShort();
+        const auto server = qEnvironmentVariable("QBT_CHINA_TEST_STUN_PORT").toUShort();
+        if (source && server && (source != port) && (server != port) && (source != server))
+        {
+            m_probeStarted = true;
+            const auto guard = [this, port] { return (m_session->port() == port) && m_eligible(m_address); };
+            auto *probe = new LoopbackStun(this, guard, [](const LoopbackStun::Result result)
+            {
+                LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
+                              : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
+            });
+            probe->start(source, server);
+        }
     }
 
     const auto torrents = m_session->torrents();

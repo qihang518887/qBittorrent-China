@@ -14,7 +14,7 @@ namespace BitTorrent
 {
     class Session;
 
-    // Local observation only. This class neither opens sockets nor authorizes an announce.
+    // Observation never authorizes an announce. The optional probe is loopback-only.
     class MappedPeerObserver final : public QObject
     {
     public:
@@ -35,5 +35,6 @@ namespace BitTorrent
         std::optional<bool> m_lastActive;
         int m_port = 0;
         int m_pending = 0;
+        bool m_probeStarted = false;
     };
 }
