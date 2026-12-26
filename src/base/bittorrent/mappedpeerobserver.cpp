@@ -11,6 +11,7 @@
 #include <QUuid>
 
 #include "base/logger.h"
+#include "gatewaymapping.h"
 #include "loopbackstun.h"
 #include "peerinfo.h"
 #include "session.h"
@@ -99,8 +100,24 @@ void MappedPeerObserver::probeLoopback(const quint16 source, const quint16 serve
     {
         LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
                       : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
-        if (result && (result->ip == 0x7f000001U))
+        if (!result || (result->ip != 0x7f000001U))
+            return;
+        if (!qEnvironmentVariableIsSet("QBT_CHINA_TEST_IGD_PORT"))
+        {
             verifyLoopback(result->port, source);
+            return;
+        }
+        const auto control = qEnvironmentVariable("QBT_CHINA_TEST_IGD_PORT").toUShort();
+        if (!control || (control == m_port) || (control == source) || (m_session->port() != m_port) || !m_eligible(m_address))
+            return;
+        GatewayMapping::queryLoopback(this, control, static_cast<quint16>(m_port),
+            [this, source, result, listener = m_port](const bool matched)
+        {
+            if (matched && (listener == m_session->port()))
+                verifyLoopback(result->port, source);
+            else
+                LogMsg(QStringLiteral("[qbt-punch] 网关 TCP 转发未确认，保留原汇报"), Log::WARNING);
+        });
     };
     auto *probe = new LoopbackStun(this, guard, [this, source, guard, second, complete](const LoopbackStun::Result first)
     {

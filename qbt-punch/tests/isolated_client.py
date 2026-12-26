@@ -23,6 +23,7 @@ from qbt_punch.webapi import QBittorrentWebClient
 from tests.support.bt_peer import bt_handshake_connect
 from tests.support.forwarder import Forwarder
 from tests.support.harness import free_port
+from tests.support.gateway import gateway
 from tests.support.stun_server import Behaviour, StunServer
 from tests.support.tracker import FakeAnnouncer, FakeTracker, discover_seeds
 
@@ -345,7 +346,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 require(client.connect_ex(('::1', port)) == errno.ECONNREFUSED, 'stale IPv6 listener')
         print('IPv6 direct', port, 'handshake OK' if active else 'withdrawn', flush=True)
 
-    if mode in ('--conflict', '--silent'):
+    if mode in ('--conflict', '--silent', '--wrong-client'):
         # Wait through the first 10 s tick and the second request's 3 s deadline.
         require(not select.select([verifier], [], [], 16)[0], 'unconfirmed mapping reached verifier')
         check(mode[2:] + '-unchanged', 18080)
@@ -488,12 +489,14 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted'), 'unknown dual mode')
-    require(dual or mode not in ('--conflict', '--silent'), 'second target required')
+    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client'),
+            'unknown dual mode')
+    require(dual or mode not in ('--conflict', '--silent', '--wrong-client'), 'second target required')
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True, interval=1800 if dual else 30) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
             Forwarder(inner.endpoint) as replacement, \
+            (gateway('127.0.0.4' if mode == '--wrong-client' else '127.0.0.1') if dual else nullcontext()) as igd, \
             StunServer('127.0.0.2' if dual else '127.0.0.1',
                        mapping=lambda peer, index: (forward if index == 0 else replacement).endpoint) as stun, \
             (StunServer('127.0.0.3', mapping=replacement.endpoint if mode == '--conflict' else stun.mapping,
@@ -506,8 +509,10 @@ def main():
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent'), 'unknown test mode')
+                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client'),
+                'unknown test mode')
         if dual:
+            env['QBT_CHINA_TEST_IGD_PORT'] = str(igd.server_port)
             env['QBT_CHINA_TEST_SECOND_STUN_PORT'] = str(second.server_address[1])
             if mode == '--reprobe':
                 env['QBT_CHINA_TEST_IPV6'] = '1'
@@ -541,6 +546,9 @@ def main():
                         require(probe.answered and probe.peer == ('127.0.0.1', int(env['QBT_CHINA_TEST_SOURCE_PORT'])),
                                 'native STUN did not use the designated source')
                     if dual:
+                        expected = 0 if mode in ('--conflict', '--silent') else stun.connection_count
+                        require(igd.valid == igd.requests == expected, 'incorrect TCP mapping lookup')
+                        print(option, igd.valid, 'valid gateway lookups', flush=True)
                         require(second.connection_count == stun.connection_count, 'missing or repeated second probe')
                         for first, other in zip(stun.state.connections, second.state.connections):
                             require(other.peer == first.peer and other.request_type == 1 and not other.error,

@@ -19,6 +19,7 @@ add_library(qbt_base STATIC
     bittorrent/extensiondata.h
     bittorrent/filesearcher.h
     bittorrent/filterparserthread.h
+    bittorrent/gatewaymapping.h
     bittorrent/infohash.h
     bittorrent/loadtorrentparams.h
     bittorrent/loopbackstun.h
@@ -156,6 +157,7 @@ add_library(qbt_base STATIC
     bittorrent/infohash.cpp
     bittorrent/ltqbitarray.cpp
     bittorrent/loopbackstun.cpp
+    bittorrent/gatewaymapping.cpp
     bittorrent/mappedpeerobserver.cpp
     bittorrent/nativesessionextension.cpp
     bittorrent/nativetorrentextension.cpp

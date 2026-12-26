@@ -13,6 +13,7 @@
 #include <QTcpServer>
 #include <QTest>
 
+#include "base/bittorrent/gatewaymapping.h"
 #include "base/bittorrent/loopbackstun.h"
 
 using namespace BitTorrent;
@@ -22,6 +23,22 @@ class TestLoopbackStun final : public QObject
     Q_OBJECT
 
 private slots:
+    void testGatewayMapping()
+    {
+        const QByteArray xml = QByteArrayLiteral("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"
+            "<u:GetSpecificPortMappingEntryResponse xmlns:u=\"urn:schemas-upnp-org:service:WANIPConnection:1\">"
+            "<NewInternalPort>18080</NewInternalPort><NewInternalClient>10.100.0.2</NewInternalClient>"
+            "<NewEnabled>1</NewEnabled></u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>");
+        const QHostAddress client {QStringLiteral("10.100.0.2")};
+        QVERIFY(GatewayMapping::matches(xml, client, 18080));
+        QVERIFY(!GatewayMapping::matches(xml, client, 50000));
+        QVERIFY(!GatewayMapping::matches(xml, QHostAddress::LocalHost, 18080));
+        QVERIFY(!GatewayMapping::matches(QByteArray(xml).replace(">1<", ">0<"), client, 18080));
+        QVERIFY(!GatewayMapping::matches(QByteArray(xml).replace("<NewEnabled>", "<NewEnabled>1</NewEnabled><NewEnabled>"), client, 18080));
+        QVERIFY(!GatewayMapping::matches(QByteArray(xml).replace("GetSpecificPortMappingEntryResponse", "Fault"), client, 18080));
+        QVERIFY(!GatewayMapping::matches(xml.chopped(1), client, 18080));
+    }
+
     void testProbe_data()
     {
         QTest::addColumn<int>("mode");
