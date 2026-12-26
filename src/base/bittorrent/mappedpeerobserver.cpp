@@ -4,7 +4,10 @@
 #include <utility>
 
 #include <QFutureWatcher>
+#include <QNetworkInterface>
+#include <QNetworkProxy>
 #include <QPointer>
+#include <QUuid>
 
 #include "base/logger.h"
 #include "loopbackstun.h"
@@ -14,11 +17,12 @@
 
 using namespace BitTorrent;
 
-MappedPeerObserver::MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible)
+MappedPeerObserver::MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible, ApplyPort applyPort)
     : QObject(session)
     , m_session {session}
     , m_address {address}
     , m_eligible {std::move(eligible)}
+    , m_applyPort {std::move(applyPort)}
 {
     connect(&m_timer, &QTimer::timeout, this, &MappedPeerObserver::startSample);
     m_timer.start(10000);
@@ -54,10 +58,12 @@ void MappedPeerObserver::startSample()
         {
             m_probeStarted = true;
             const auto guard = [this, port] { return (m_session->port() == port) && m_eligible(m_address); };
-            auto *probe = new LoopbackStun(this, guard, [](const LoopbackStun::Result result)
+            auto *probe = new LoopbackStun(this, guard, [this](const LoopbackStun::Result result)
             {
                 LogMsg(result ? QStringLiteral("[qbt-punch] 回环 STUN 已取得候选，未验证入站，未修改汇报")
                               : QStringLiteral("[qbt-punch] 回环 STUN 失败，未修改汇报"), Log::INFO);
+                if (result && (result->ip == 0x7f000001U))
+                    verifyLoopback(result->port);
             });
             probe->start(source, server);
         }
@@ -87,6 +93,66 @@ void MappedPeerObserver::startSample()
     }
     if (!m_pending)
         finishSample();
+}
+
+void MappedPeerObserver::verifyLoopback(const quint16 candidate)
+{
+#ifdef Q_OS_LINUX
+    // CI helper only: never trust this protocol on a networked host. The verifier
+    // must independently reach the listener via the candidate before echoing the ticket.
+    const auto verifier = qEnvironmentVariable("QBT_CHINA_TEST_VERIFY_PORT").toUShort();
+    const auto allowed = [this, listener = m_port]
+    {
+        const auto interfaces = QNetworkInterface::allInterfaces();
+        return (interfaces.size() == 1) && interfaces.first().flags().testFlag(QNetworkInterface::IsLoopBack)
+            && (m_session->port() == listener) && !m_session->announcePort()
+            && m_session->announceIP().isEmpty() && m_eligible(m_address);
+    };
+    if (!verifier || (candidate == m_port) || (verifier == candidate) || !allowed())
+        return;
+
+    auto *channel = new QTcpSocket(this);
+    channel->setProxy(QNetworkProxy::NoProxy);
+    channel->setReadBufferSize(128);
+    const QByteArray ticket = QUuid::createUuid().toByteArray(QUuid::Id128) + ' ' + QByteArray::number(candidate) + '\n';
+    auto *deadline = new QTimer(channel);
+    deadline->setSingleShot(true);
+    connect(deadline, &QTimer::timeout, channel, &QTcpSocket::abort);
+    deadline->start(15000);
+    connect(channel, &QTcpSocket::connected, this, [channel, ticket, allowed]
+    {
+        if (!allowed() || (channel->write(ticket) != ticket.size()))
+            channel->abort();
+    });
+    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline]
+    {
+        if (!channel->canReadLine() && (channel->bytesAvailable() < ticket.size()))
+            return;
+        if (!allowed() || (channel->readAll() != ticket) || m_testPortActive)
+        {
+            channel->abort();
+            return;
+        }
+        m_testPortActive = true;
+        m_applyPort(candidate);
+        deadline->start(30000);
+        channel->write("applied\n");
+    });
+    connect(channel, &QTcpSocket::disconnected, this, [this, channel]
+    {
+        if (std::exchange(m_testPortActive, false))
+            m_applyPort(0);
+        channel->deleteLater();
+    });
+    connect(&m_timer, &QTimer::timeout, channel, [channel, allowed]
+    {
+        if (!allowed())
+            channel->abort();
+    });
+    channel->connectToHost(QHostAddress::LocalHost, verifier);
+#else
+    Q_UNUSED(candidate)
+#endif
 }
 
 void MappedPeerObserver::finishSample()

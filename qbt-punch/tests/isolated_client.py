@@ -41,6 +41,19 @@ def fixture(directory, label, url):
     return torrent, hashlib.sha1(info).digest()
 
 
+def candidate_reachable(endpoint, baseline_hash):
+    class Candidate:
+        def effective_announce(self):
+            return (*endpoint, None)
+
+    with FakeTracker(track_seeds=True) as directory:
+        FakeAnnouncer(Candidate(), directory.announce_url, peer_id='-CD0001-abcdefghijkl',
+                      info_hash=baseline_hash.hex()).announce()
+        discovered = discover_seeds(directory.announce_url, baseline_hash, b'-CV0001-abcdefghijkl', 51002)
+        require(discovered == [endpoint], 'candidate discovery mismatch')
+        return bt_handshake_connect(discovered[0], baseline_hash, b'-CV0001-abcdefghijkl').ok
+
+
 def verify_and_restore(root, client, forward, baseline_hash, check, query, listen_port):
     # The isolated candidate directory is separate from the client's real tracker.
     # A bootstrap announce can never satisfy the post-apply assertion.
@@ -48,18 +61,8 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         endpoint = (result.candidate.ip, result.candidate.port)
         require(endpoint == ('127.0.0.1', forward.public_port), 'unexpected STUN result')
 
-        class Candidate:
-            def effective_announce(self):
-                return (*endpoint, None)
-
-        with FakeTracker(track_seeds=True) as directory:
-            FakeAnnouncer(Candidate(), directory.announce_url, peer_id='-CD0001-abcdefghijkl',
-                          info_hash=baseline_hash.hex()).announce()
-            discovered = discover_seeds(directory.announce_url, baseline_hash, b'-CV0001-abcdefghijkl', 51002)
-            require(discovered == [endpoint], 'candidate discovery mismatch')
-            attempt = bt_handshake_connect(discovered[0], baseline_hash, b'-CV0001-abcdefghijkl')
-            if not attempt.ok:
-                return None
+        if not candidate_reachable(endpoint, baseline_hash):
+            return None
         return EntryVerification(*endpoint, True, True, 'isolated candidate handshake', generation=generation)
 
     active_hash = None
@@ -93,7 +96,7 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
-def exercise(root, process, tracker, forward):
+def exercise(root, process, tracker, forward, verifier=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -154,7 +157,26 @@ def exercise(root, process, tracker, forward):
     require(prefs()['announce_port'] == 0, 'non-default baseline')
     configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
     baseline = check('baseline', 18080)
-    verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
+    if verifier is None:
+        verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
+    else:
+        with verifier.accept()[0] as channel, channel.makefile('rb') as stream:
+            channel.settimeout(12)
+            ticket = stream.readline(128)
+            nonce, port = ticket.split()
+            require(len(nonce) == 32 and int(port) == forward.public_port, 'wrong candidate ticket')
+            require(candidate_reachable(('127.0.0.1', int(port)), baseline), 'candidate unreachable')
+            channel.sendall(ticket)
+            require(stream.readline(64) == b'applied\n', 'native verification rejected')
+            active = check('native', forward.public_port)
+            require(prefs()['announce_port'] == 0, 'persistent override not permitted')
+            forward.block()
+            stale, = query(active)
+            require(not bt_handshake_connect(stale, active, b'-CI0002-abcdefghijkl').ok, 'entry still live')
+            require(any(c.error == 'blocked' for c in forward.connections), 'entry not blocked')
+            channel.shutdown(socket.SHUT_WR)
+            require(stream.read(1) == b'', 'verification channel did not close')
+        check('native-restored', 18080)
     require(prefs()['announce_port'] == 0 and prefs()['announce_ip'] == '', 'baseline not restored')
 
 
@@ -164,18 +186,29 @@ def main():
     require([name for _, name in socket.if_nameindex()] == ['lo'], 'loopback only')
     binary = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
-            Forwarder(('127.0.0.1', 18080)) as forward:
+            Forwarder(('127.0.0.1', 18080)) as forward, socket.socket() as verifier, \
+            StunServer(mapping=('127.0.0.1', forward.public_port)) as stun:
         root = Path(temp)
         config = root / 'qBittorrent/config/qBittorrent.conf'
         config.parent.mkdir(parents=True)
         config.write_text('[Preferences]\nWebUI\\Address=127.0.0.1\nWebUI\\LocalHostAuth=false\n')
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
+        native = sys.argv[3:] == ['--native']
+        if native:
+            verifier.bind(('127.0.0.1', 0))
+            verifier.listen(1)
+            verifier.settimeout(25)
+            env.update(QBT_CHINA_OBSERVE_IPV4='127.0.0.1', QBT_CHINA_TEST_SOURCE_PORT=str(free_port()),
+                       QBT_CHINA_TEST_STUN_PORT=str(stun.server_address[1]),
+                       QBT_CHINA_TEST_VERIFY_PORT=str(verifier.getsockname()[1]))
         args = [str(binary), '--profile=' + temp, '--confirm-legal-notice', '--webui-port=18081',
                 '--torrenting-port=18080']
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward)
+                exercise(root, process, tracker, forward, verifier if native else None)
+                if native:
+                    require(stun.connection_count == 1, 'expected one native probe')
             finally:
                 process.terminate()
                 try:

@@ -14,27 +14,31 @@ namespace BitTorrent
 {
     class Session;
 
-    // Observation never authorizes an announce. The optional probe is loopback-only.
+    // Observation alone never authorizes an announce. The test verifier is loopback-only.
     class MappedPeerObserver final : public QObject
     {
     public:
         using Eligibility = std::function<bool (const QHostAddress &)>;
 
-        MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible);
+        using ApplyPort = std::function<void (int)>;
+        MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible, ApplyPort applyPort);
 
     private:
         void startSample();
         void finishSample();
         void reset();
+        void verifyLoopback(quint16 candidate);
 
         Session *m_session;
         const QHostAddress m_address;
         Eligibility m_eligible;
+        ApplyPort m_applyPort;
         QTimer m_timer;
         std::optional<MappedPeerActivity> m_activity;
         std::optional<bool> m_lastActive;
         int m_port = 0;
         int m_pending = 0;
         bool m_probeStarted = false;
+        bool m_testPortActive = false;
     };
 }

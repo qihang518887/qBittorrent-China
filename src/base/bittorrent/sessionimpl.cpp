@@ -793,6 +793,15 @@ SessionImpl::SessionImpl(QObject *parent)
             const QStringList ips = getListeningIPs();
             return (ips.contains(address.toString()) || ips.contains(u"0.0.0.0"_s))
                 && QNetworkInterface::allAddresses().contains(address);
+        }, [this](const int temporaryPort)
+        {
+#if LIBTORRENT_VERSION_NUM >= 20011
+            lt::settings_pack delta;
+            delta.set_int(lt::settings_pack::announce_port, temporaryPort ? temporaryPort : announcePort());
+            m_nativeSession->apply_settings(std::move(delta));
+#else
+            Q_UNUSED(temporaryPort)
+#endif
         });
     }
 }

@@ -117,7 +117,7 @@ jobs:
             ip link set lo up
             exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
               env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true LD_LIBRARY_PATH="$3" \
-              /usr/bin/python3 -B -m tests.isolated_client "$4" "$5"
+              /usr/bin/python3 -B -m tests.isolated_client "$4" "$5" --native
           ' bash "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$binary" "$host_net"
 
       - name: Prepare build artifacts
