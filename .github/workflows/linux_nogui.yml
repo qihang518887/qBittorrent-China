@@ -107,6 +107,19 @@ jobs:
           build/qbittorrent-nox -v
           DESTDIR="qbittorrent" cmake --install build
 
+      - name: Verify actual nox announce and inbound TCP in loopback-only namespace
+        timeout-minutes: 4
+        run: |
+          binary="$PWD/build/qbittorrent-nox"
+          host_net=$(stat -Lc %i /proc/self/ns/net)
+          cd qbt-punch
+          sudo unshare --net -- bash -eu -c '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true LD_LIBRARY_PATH="$3" \
+              /usr/bin/python3 -B -m tests.isolated_client "$4" "$5"
+          ' bash "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$binary" "$host_net"
+
       - name: Prepare build artifacts
         run: |
           mkdir upload

@@ -1,0 +1,139 @@
+"""Linux CI only. Exercise the built nox binary, not a mocked announcer."""
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from tests.support.bt_peer import bt_handshake_connect
+from tests.support.forwarder import Forwarder
+from tests.support.tracker import FakeTracker, discover_seeds
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def blob(value):
+    return str(len(value)).encode() + b':' + value
+
+
+def fixture(directory, label, url):
+    name = label + '.bin'
+    data = b'local fixture ' + label.encode()
+    (directory / name).write_bytes(data)
+    info = (b'd6:lengthi' + str(len(data)).encode() + b'e4:name' + blob(name.encode())
+            + b'12:piece lengthi16384e6:pieces20:' + hashlib.sha1(data).digest() + b'7:privatei1ee')
+    torrent = directory / (label + '.torrent')
+    torrent.write_bytes(b'd8:announce' + blob(url.encode()) + b'4:info' + info + b'e')
+    return torrent, hashlib.sha1(info).digest()
+
+
+def exercise(root, process, tracker, forward):
+    origin = 'http://127.0.0.1:18081'
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def api(path, **fields):
+        body = urllib.parse.urlencode(fields).encode() if fields else None
+        req = urllib.request.Request(origin + '/api/v2/' + path, body, {'Referer': origin + '/'})
+        with opener.open(req, timeout=3) as response:
+            return response.read()
+
+    def wait_for(check, message):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            require(process.poll() is None, 'client exited early')
+            if check():
+                return
+            time.sleep(0.2)
+        raise RuntimeError(message)
+
+    def ready():
+        try:
+            return bool(api('app/version'))
+        except urllib.error.HTTPError:
+            raise
+        except urllib.error.URLError:
+            return False
+
+    def prefs():
+        return json.loads(api('app/preferences'))
+
+    def configure(**values):
+        api('app/setPreferences', json=json.dumps(values))
+        wait_for(lambda: values.items() <= prefs().items(), 'preference readback failed')
+
+    def query(info_hash):
+        return discover_seeds(tracker.announce_url, info_hash, b'-CI0001-abcdefghijkl', 51001)
+
+    def check(label, expected_port):
+        # New private fixture per phase avoids relying on tracker reannounce intervals.
+        torrent, info_hash = fixture(root, label, tracker.announce_url)
+        body = (b'--qbtFixture\r\nContent-Disposition: form-data; name="savepath"\r\n\r\n'
+                + str(root).encode() + b'\r\n--qbtFixture\r\nContent-Disposition: form-data; '
+                b'name="torrents"; filename="test.torrent"\r\nContent-Type: application/x-bittorrent\r\n\r\n'
+                + torrent.read_bytes() + b'\r\n--qbtFixture--\r\n')
+        req = urllib.request.Request(origin + '/api/v2/torrents/add', body, {
+            'Referer': origin + '/', 'Content-Type': 'multipart/form-data; boundary=qbtFixture'})
+        with opener.open(req, timeout=5) as response:
+            require(json.load(response)['success_count'] == 1, 'fixture rejected')
+        wait_for(lambda: bool(query(info_hash)), label + ': no seed announce')
+        endpoints = query(info_hash)
+        require(endpoints == [('127.0.0.1', expected_port)], f'{label}: unexpected tracker endpoints {endpoints}')
+        attempt = bt_handshake_connect(endpoints[0], info_hash, b'-CI0001-abcdefghijkl')
+        require(attempt.ok, label + ': ' + attempt.error)
+        require(prefs()['listen_port'] == 18080, 'listener changed')
+        print(label, 'observed TCP port', expected_port, 'BT handshake OK', flush=True)
+        return info_hash
+
+    wait_for(ready, 'local Web API unavailable')
+    require(prefs()['announce_port'] == 0, 'non-default baseline')
+    configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
+    check('baseline', 18080)
+    try:
+        configure(announce_port=forward.public_port)
+        info_hash = check('override', forward.public_port)
+        forward.block()
+        stale, = query(info_hash)
+        require(not bt_handshake_connect(stale, info_hash, b'-CI0002-abcdefghijkl').ok,
+                'blocked entry unexpectedly reachable')
+    finally:
+        configure(announce_port=0)
+    check('restored', 18080)
+
+
+def main():
+    require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.geteuid() != 0, 'non-root CI only')
+    require(os.stat('/proc/self/ns/net').st_ino != int(sys.argv[2]), 'missing network namespace')
+    require([name for _, name in socket.if_nameindex()] == ['lo'], 'loopback only')
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
+            Forwarder(('127.0.0.1', 18080)) as forward:
+        root = Path(temp)
+        config = root / 'qBittorrent/config/qBittorrent.conf'
+        config.parent.mkdir(parents=True)
+        config.write_text('[Preferences]\nWebUI\\Address=127.0.0.1\nWebUI\\LocalHostAuth=false\n')
+        env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
+        args = [str(binary), '--profile=' + temp, '--confirm-legal-notice', '--webui-port=18081',
+                '--torrenting-port=18080']
+        with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            try:
+                exercise(root, process, tracker, forward)
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+if __name__ == '__main__':
+    main()
