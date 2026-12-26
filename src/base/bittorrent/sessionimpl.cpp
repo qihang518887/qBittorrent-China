@@ -102,6 +102,7 @@
 #include "base/version.h"
 #include "bandwidthscheduler.h"
 #include "bencoderesumedatastorage.h"
+#include "companionlistener.h"
 #include "customstorage.h"
 #include "dbresumedatastorage.h"
 #include "downloadpriority.h"
@@ -793,12 +794,20 @@ SessionImpl::SessionImpl(QObject *parent)
             const QStringList ips = getListeningIPs();
             return (ips.contains(address.toString()) || ips.contains(u"0.0.0.0"_s))
                 && QNetworkInterface::allAddresses().contains(address);
-        }, [this](const int temporaryPort)
+        }, [this, companion = CompanionListener {}](const int temporaryPort) mutable
         {
 #if LIBTORRENT_VERSION_NUM >= 20011
             lt::settings_pack delta;
+            // Only the loopback-only verifier may request a companion IPv6 listener.
+            if (companion.active() || (temporaryPort && (qEnvironmentVariableIntValue("QBT_CHINA_TEST_IPV6") == 1)))
+            {
+                auto endpoints = m_nativeSession->get_settings().get_str(lt::settings_pack::listen_interfaces);
+                if (companion.update(endpoints, getListeningIPs().contains(u"::"_s) ? temporaryPort : 0))
+                    delta.set_str(lt::settings_pack::listen_interfaces, endpoints);
+            }
             delta.set_int(lt::settings_pack::announce_port, temporaryPort ? temporaryPort : announcePort());
             m_nativeSession->apply_settings(std::move(delta));
+            reannounceToAllTrackers();
 #else
             Q_UNUSED(temporaryPort)
 #endif

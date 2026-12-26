@@ -1,4 +1,5 @@
 """Linux CI only. Exercise the built nox binary, not a mocked announcer."""
+import errno
 import hashlib
 import json
 import os
@@ -242,7 +243,8 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
             worker.join(2)
 
 
-def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None, replacement=None):
+def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None, idle=None, replacement=None,
+             *, check_reannounce=False):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -319,6 +321,30 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         # Five distinct fixtures must announce; the fourth otherwise queues behind three seeds.
         configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
+
+    def check_existing(expected):
+        if not check_reannounce:
+            return
+        wait_for(lambda: query(baseline) == [('127.0.0.1', expected)],
+                 f'existing torrent did not reannounce {expected}')
+        endpoint, = query(baseline)
+        require(endpoint == ('127.0.0.1', expected), 'existing torrent endpoint changed')
+        require(bt_handshake_connect(endpoint, baseline, b'-CI0003-abcdefghijkl').ok,
+                'existing torrent handshake failed')
+        print('existing torrent', baseline.hex(), 'tracker + handshake', expected, flush=True)
+
+    def check_ipv6(port, active):
+        if not check_reannounce:
+            return
+        if active:
+            attempt = bt_handshake_connect(('::1', port), baseline, b'-CI0004-abcdefghijkl')
+            require(attempt.ok, 'IPv6 direct handshake: ' + attempt.error)
+        else:
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as client:
+                client.settimeout(2)
+                require(client.connect_ex(('::1', port)) == errno.ECONNREFUSED, 'stale IPv6 listener')
+        print('IPv6 direct', port, 'handshake OK' if active else 'withdrawn', flush=True)
+
     if mode in ('--conflict', '--silent'):
         # Wait through the first 10 s tick and the second request's 3 s deadline.
         require(not select.select([verifier], [], [], 16)[0], 'unconfirmed mapping reached verifier')
@@ -361,6 +387,8 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 wait_for(lambda: any(c.upstream_ok and c.bytes_up >= 68 and c.bytes_down >= 68
                                      for c in hop.connections[start:]), 'handshake bypassed a hop')
             print('two-hop handshake', forward.public_port, '->', inner.public_port, '-> 18080', flush=True)
+            check_existing(forward.public_port)
+            check_ipv6(forward.public_port, True)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
             if mode == '--native-idle':
                 sink, source = idle
@@ -421,6 +449,8 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             channel.shutdown(socket.SHUT_WR)
             require(stream.read(1) == b'', 'verification channel did not close')
         check('native-restored', 18080)
+        check_existing(18080)
+        check_ipv6(forward.public_port, False)
         if mode in ('--reprobe', '--replay'):
             with verifier.accept()[0] as retry, retry.makefile('rb') as replies:
                 retry.settimeout(8)
@@ -439,9 +469,13 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                     retry.sendall(fresh)
                     require(replies.readline(64) == b'applied\n', 'replacement rejected')
                     check('native-reverified', replacement.public_port)
+                    check_existing(replacement.public_port)
+                    check_ipv6(replacement.public_port, True)
                     retry.shutdown(socket.SHUT_WR)
                     require(replies.read(1) == b'', 'replacement not withdrawn')
                     check('replacement-restored', 18080)
+                    check_existing(18080)
+                    check_ipv6(replacement.public_port, False)
     require(prefs()['announce_port'] == 0 and prefs()['announce_ip'] == '', 'baseline not restored')
 
 
@@ -456,7 +490,7 @@ def main():
     mode = ('--' + option[7:]) if dual else (option or None)
     require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted'), 'unknown dual mode')
     require(dual or mode not in ('--conflict', '--silent'), 'second target required')
-    with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True) as tracker, \
+    with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True, interval=1800 if dual else 30) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
             Forwarder(inner.endpoint) as replacement, \
@@ -475,6 +509,8 @@ def main():
                          '--reprobe', '--replay', '--anonymous', '--conflict', '--silent'), 'unknown test mode')
         if dual:
             env['QBT_CHINA_TEST_SECOND_STUN_PORT'] = str(second.server_address[1])
+            if mode == '--reprobe':
+                env['QBT_CHINA_TEST_IPV6'] = '1'
         retry = mode in ('--reprobe', '--replay')
         if retry or mode in ('--user-edit', '--anonymous'):
             env['QBT_CHINA_TEST_REPROBE'] = '1'
@@ -497,7 +533,8 @@ def main():
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement)
+                exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement,
+                         check_reannounce=dual and mode == '--reprobe')
                 if native:
                     require(stun.connection_count == (2 if retry else 1), 'unexpected native probe count')
                     for probe in stun.state.connections:
