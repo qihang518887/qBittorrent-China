@@ -17,9 +17,9 @@
 | 有公网 IPv6 | 优先检查 IPv6 直连和入站防火墙。不要把 IPv4 的汇报地址套用到 IPv6。 |
 | 使用代理、匿名模式或指定网卡 | 保留隐私设置。实验工具不会为探测而自动关闭这些限制。 |
 
-- **只想使用客户端**：可查看[增强版上游发布页](https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases)或 [qBittorrent 官方下载页](https://www.qbittorrent.org/download)。这些安装包不包含本分支的实验工具。
+- **只想使用客户端**：可查看 [增强版上游发布页](https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases) 或 [qBittorrent 官方下载页](https://www.qbittorrent.org/download)。这些安装包不包含本分支的实验工具。
 - **从源码构建**：参阅 [INSTALL](INSTALL)。客户端使用 C++、Qt 和 [libtorrent](https://libtorrent.org/)，构建客户端不需要运行 Python 或 Docker 实验。
-- **复现实验**：参阅[独立工具说明](qbt-punch/README.md)。默认离线测试不需要真实种子、家庭光猫或公网服务。
+- **复现实验**：参阅 [独立工具说明](qbt-punch/README.md)。默认离线测试不需要真实种子、家庭光猫或公网服务。
 
 ## 我们测了什么
 
@@ -42,7 +42,7 @@
 
 ## 维护方式
 
-本仓库只维护 `main` 一个主分支，优先跟随 [c0re100 增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition) 的稳定更新。官方原版的紧急修复按需单独评估，详见[上游同步策略](UPSTREAM.zh-CN.md)。
+本仓库只维护 `main` 一个主分支，优先跟随 [c0re100 增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition) 的稳定更新。官方原版的紧急修复按需单独评估，详见 [上游同步策略](UPSTREAM.zh-CN.md)。
 
 ## 发行版本
 
@@ -58,4 +58,4 @@ Git 标签使用 `主版本.功能版本.修订号`，不加 `v`。首个发行�
 
 本项目源自 [qBittorrent](https://github.com/qbittorrent/qBittorrent) 和 [c0re100 的增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition)。感谢原作者、维护者和翻译贡献者。此分支的实验结果不代表上游承诺。
 
-许可见 [COPYING](COPYING)。Peer 国家和地区信息使用 [DB-IP 的 IP to Country Lite 数据库](https://db-ip.com/db/download/ip-to-country-lite)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原项目签名与社区信息见[上游英文说明](README.en.md)，其签名不适用于本分支。
+许可见 [COPYING](COPYING)。Peer 国家和地区信息使用 [DB-IP 的 IP to Country Lite 数据库](https://db-ip.com/db/download/ip-to-country-lite)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原项目签名与社区信息见 [上游英文说明](README.en.md)，其签名不适用于本分支。

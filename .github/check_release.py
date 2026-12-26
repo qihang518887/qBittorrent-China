@@ -2,12 +2,13 @@
 
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 TAG = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}')
 
 
-def allowed_tags(major, published):
+def allowed_tags(major: int, published: Iterable[str]) -> set[str]:
     versions = (tuple(map(int, tag.split('.'))) for tag in published if TAG.fullmatch(tag))
     previous = max(versions, default=None)
     if previous is None:
@@ -20,7 +21,10 @@ def allowed_tags(major, published):
 
 if __name__ == '__main__':
     header = Path('src/base/version.h.in').read_text(encoding='utf-8')
-    major = int(re.search(r'^#define QBT_VERSION_MAJOR (\d+)', header, re.MULTILINE)[1])
+    match = re.search(r'^#define QBT_VERSION_MAJOR (\d+)', header, re.MULTILINE)
+    if match is None:
+        raise SystemExit('Missing QBT_VERSION_MAJOR in the version header.')
+    major = int(match[1])
     allowed = allowed_tags(major, map(str.strip, sys.stdin))
     if sys.argv[1] not in allowed:
         raise SystemExit(f'Invalid release tag: {sys.argv[1]}. Expected: {sorted(allowed)}')

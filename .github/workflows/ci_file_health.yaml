@@ -1,6 +1,7 @@
 name: CI - File health
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -20,7 +21,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: health-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

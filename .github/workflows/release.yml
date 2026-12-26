@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+']
 
@@ -8,18 +9,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'push' && 'release' || 'build-check' }}
   cancel-in-progress: false
 
 jobs:
   version:
-    if: github.event.deleted == false
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Check release sequence
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -27,6 +29,22 @@ jobs:
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             | python3 .github/check_release.py "$GITHUB_REF_NAME"
+
+  python:
+    needs: version
+    uses: ./.github/workflows/ci_python.yaml
+  webui:
+    needs: version
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/ci_webui.yaml
+  health:
+    needs: version
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/ci_file_health.yaml
 
   windows_gui:
     needs: version
@@ -39,7 +57,8 @@ jobs:
     uses: ./.github/workflows/linux_arm64.yml
 
   publish:
-    needs: [windows_gui, linux_nogui, linux_arm64]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: [python, webui, health, windows_gui, linux_nogui, linux_arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,7 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           files=(qbittorrent-windows-x64-setup.exe qbittorrent-windows-x64.zip
-                 qbittorrent-nox-x86_64.AppImage qbittorrent-nox-linux-arm64-static.tar.gz)
+                qbittorrent-nox-x86_64.AppImage qbittorrent-nox-linux-arm64-static.tar.gz)
           for file in "${files[@]}"; do test -s "$file"; done
           unzip -tq qbittorrent-windows-x64.zip
           tar -tzf qbittorrent-nox-linux-arm64-static.tar.gz | grep -Fx qbittorrent-nox
