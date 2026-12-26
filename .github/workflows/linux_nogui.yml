@@ -1,44 +1,27 @@
-name: CI - Ubuntu
+name: linux_nogui
 
-on: [pull_request, push]
+on:
+  workflow_dispatch:
+  push:
+    branches: [v5_3_x]
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: ${{ github.head_ref != '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  ci:
-    name: Build
+  linux_nogui:
     runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      security-events: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        libtorrent:
-          - version: "2.1.2"
-            boost_major_version: "1"
-            boost_minor_version: "77"
-            boost_patch_version: "0"
-            libt_build_flags: ""
-          - version: "2.0.15"
-            boost_major_version: "1"
-            boost_minor_version: "77"
-            boost_patch_version: "0"
-            libt_build_flags: ""
-          - version: "1.2.20"
-            boost_major_version: "1"
-            boost_minor_version: "77"
-            boost_patch_version: "0"
-            libt_build_flags: ""
-        qbt_gui: ["GUI=ON", "GUI=OFF"]
-        qt_version: ["6.6.3"]
 
     env:
+      libtorrent_version: '2.1.2'
+      boost_version: '1.77.0'
       boost_path: "${{ github.workspace }}/../boost"
       harden_flags: "-D_FORTIFY_SOURCE=3 -D_GLIBCXX_ASSERTIONS"
       libtorrent_path: "${{ github.workspace }}/../libtorrent"
@@ -59,15 +42,16 @@ jobs:
       - name: Setup ccache
         uses: Chocobo1/setup-ccache-action@v1
         with:
-          store_cache: ${{ (github.repository != 'qbittorrent/qBittorrent') || (github.ref == 'refs/heads/master') }}
+          store_cache: true
           update_packager_index: false
           ccache_options: |
             max_size=1G
 
       - name: Install boost
         run: |
-          boost_url="https://archives.boost.io/release/${{ matrix.libtorrent.boost_major_version }}.${{ matrix.libtorrent.boost_minor_version }}.${{ matrix.libtorrent.boost_patch_version }}/source/boost_${{ matrix.libtorrent.boost_major_version }}_${{ matrix.libtorrent.boost_minor_version }}_${{ matrix.libtorrent.boost_patch_version }}.tar.gz"
-          boost_url2="https://sourceforge.net/projects/boost/files/boost/${{ matrix.libtorrent.boost_major_version }}.${{ matrix.libtorrent.boost_minor_version }}.${{ matrix.libtorrent.boost_patch_version }}/boost_${{ matrix.libtorrent.boost_major_version }}_${{ matrix.libtorrent.boost_minor_version }}_${{ matrix.libtorrent.boost_patch_version }}.tar.gz"
+          boost_file="boost_${boost_version//./_}.tar.gz"
+          boost_url="https://archives.boost.io/release/${{ env.boost_version }}/source/$boost_file"
+          boost_url2="https://sourceforge.net/projects/boost/files/boost/${{ env.boost_version }}/$boost_file"
           set +e
           curl -L -o "${{ runner.temp }}/boost.tar.gz" "$boost_url"
           tar -xf "${{ runner.temp }}/boost.tar.gz" -C "${{ github.workspace }}/.."; _exitCode="$?"
@@ -83,7 +67,7 @@ jobs:
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: ${{ matrix.qt_version }}
+          version: '6.6.3'
           archives: icu qtbase qtdeclarative qtsvg qttools
           modules: qtimageformats
           cache: true
@@ -91,7 +75,7 @@ jobs:
       - name: Install libtorrent
         run: |
           git clone \
-            --branch v${{ matrix.libtorrent.version }} \
+            --branch v${{ env.libtorrent_version }} \
             --depth 1 \
             --recurse-submodules \
             https://github.com/arvidn/libtorrent.git \
@@ -107,18 +91,9 @@ jobs:
             -DCMAKE_CXX_STANDARD=20 \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DBOOST_ROOT="${{ env.boost_path }}/lib/cmake" \
-            -Ddeprecated-functions=OFF \
-            ${{ matrix.libtorrent.libt_build_flags }}
+            -Ddeprecated-functions=OFF
           cmake --build build
           sudo cmake --install build
-
-      # to avoid scanning 3rdparty codebases, initialize it just before building qbt
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          config-file: ./.github/workflows/helper/codeql/cpp.yaml
-          languages: cpp
 
       - name: Build qBittorrent
         run: |
@@ -134,40 +109,12 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="/usr" \
             -DTESTING=ON \
             -DVERBOSE_CONFIGURE=ON \
-            -D${{ matrix.qbt_gui }}
+            -DGUI=OFF -DWEBUI=ON
           cmake --build build --target qbt_update_translations
           cmake --build build
           cmake --build build --target check
-          if [ "${{ matrix.qbt_gui }}" = "GUI=ON" ]; then
-            QT_QPA_PLATFORM=offscreen build/qbittorrent -v
-          else
-            build/qbittorrent-nox -v
-          fi
+          build/qbittorrent-nox -v
           DESTDIR="qbittorrent" cmake --install build
-
-      - name: Run CodeQL analysis
-        uses: github/codeql-action/analyze@v4
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          category: ${{ github.base_ref || github.ref_name }}
-          output: sarif-results
-          upload: failure-only
-
-      # Filter out results from 3rdparty codebases
-      - name: Filter CodeQL results
-        uses: advanced-security/filter-sarif@2da736ff05ef065cb2894ac6892e47b5eac2c3c0 # v1.1
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          patterns: |
-            -src/base/3rdparty/**
-          input: sarif-results/cpp.sarif
-          output: sarif-results/cpp.sarif
-
-      - name: Upload CodeQL SARIF
-        uses: github/codeql-action/upload-sarif@v4
-        if: startsWith(matrix.libtorrent.version, '2.0') && (matrix.qbt_gui == 'GUI=ON')
-        with:
-          sarif_file: sarif-results/cpp.sarif
 
       - name: Prepare build artifacts
         run: |
@@ -191,7 +138,6 @@ jobs:
             linuxdeploy-plugin-appimage-x86_64.AppImage
 
       - name: Prepare files for AppImage
-        if: matrix.qbt_gui == 'GUI=OFF'
         run: |
           mkdir -p qbittorrent/usr/share/applications
           cp .github/workflows/helper/appimage/org.qbittorrent.qBittorrent.desktop qbittorrent/usr/share/applications/org.qbittorrent.qBittorrent.desktop
@@ -208,11 +154,11 @@ jobs:
           rm -f qbittorrent/apprun-hooks/*
           cp .github/workflows/helper/appimage/export_vars.sh qbittorrent/apprun-hooks/export_vars.sh
           NO_APPSTREAM=1 \
-            OUTPUT=upload/qbittorrent-CI_Ubuntu_x86_64.AppImage \
+            OUTPUT=upload/qbittorrent-nox-x86_64.AppImage \
             ./linuxdeploy-x86_64.AppImage --appdir qbittorrent --output appimage
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: qBittorrent-CI_Ubuntu-x64_${{ matrix.qbt_gui }}_libtorrent-${{ matrix.libtorrent.version }}_Qt-${{ matrix.qt_version }}
+          name: linux_nogui-x64-libtorrent-${{ env.libtorrent_version }}
           path: upload
