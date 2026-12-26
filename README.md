@@ -40,6 +40,10 @@
 
 下一步重点是只允许同端口转发的光猫（如 `10808 → 10808`）、真实客户端汇报和 IPv6 同端口直连。我们优先复用原生接口，避免长期维护独立的 libtorrent 分支。
 
+## 维护方式
+
+本仓库只维护 `v5_3_x` 一个主分支，优先跟随 [c0re100 增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition) 的稳定更新。官方原版的紧急修复按需单独评估，详见[上游同步策略](UPSTREAM.zh-CN.md)。
+
 ## 来源、许可与致谢
 
 本项目源自 [qBittorrent](https://github.com/qbittorrent/qBittorrent) 和 [c0re100 的增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition)。感谢原作者、维护者和翻译贡献者。此分支的实验结果不代表上游承诺。
