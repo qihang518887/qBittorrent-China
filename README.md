@@ -1,60 +1,47 @@
-# qBittorrent - A BitTorrent client in Qt
+# qBittorrent 增强版 · 中国家庭宽带适配
 
-[![GitHub Actions CI Status](https://github.com/qbittorrent/qBittorrent/actions/workflows/ci_ubuntu.yaml/badge.svg)](https://github.com/qbittorrent/qBittorrent/actions)
-[![Coverity Status](https://scan.coverity.com/projects/5494/badge.svg)](https://scan.coverity.com/projects/5494)
+[快速上手](#快速上手) · [网络实验](qbt-punch/README.md) · [验证记录](qbt-punch/tests/openwrt/outer/README.md) · [上游同步](UPSTREAM.zh-CN.md) · [English / upstream](README.en.md)
 
-qBittorrent is a [BitTorrent] client programmed in C++ / Qt that uses
-[libtorrent] (sometimes called libtorrent-rasterbar) by Arvid Norberg.
+这是一个基于 [qBittorrent Enhanced Edition](https://github.com/c0re100/qBittorrent-Enhanced-Edition) 的非官方分支，面向中国家庭宽带用户。我们关心的是一个具体问题：**能连上别人下载，为什么别人却连不进来？**
 
-It aims to be a good alternative to all other BitTorrent clients
-out there. qBittorrent is fast, stable and provides Unicode
-support as well as many features.
+常见原因是光猫和运营商各做了一次地址转换。光猫提示 UPnP 映射成功，只说明内层转发已建立，不能证明公网用户也能连到你。
 
-The free [IP to Country Lite database] by [DB-IP] is used for resolving the countries of peers.
-The database is licensed under the [Creative Commons Attribution 4.0 International License].
+> **当前状态**：客户端沿用增强版 5.3.1.10 的代码。这个分支新增中文说明和独立的 `qbt-punch` 实验工具，未把打洞功能内置到客户端，也未发布带此功能的安装包。
 
-[BitTorrent]: https://en.wikipedia.org/wiki/BitTorrent
-[Creative Commons Attribution 4.0 International License]: https://creativecommons.org/licenses/by/4.0/
-[DB-IP]: https://db-ip.com/
-[IP to Country Lite database]: https://db-ip.com/db/download/ip-to-country-lite
-[libtorrent]: https://libtorrent.org/
+## 快速上手
 
-## Installation
+| 你的网络 | 建议先做什么 |
+| --- | --- |
+| 有公网 IPv4 | 检查路由器端口映射和系统防火墙，用外部网络验证 TCP 入站。不要把 WebUI 管理端口当作 BT 监听端口。 |
+| 光猫 WAN 仍是内网地址 | 先确认是否还有上级路由或运营商 NAT。即使 STUN 查到公网端口，也要由独立 Peer 验证入站。 |
+| 有公网 IPv6 | 优先检查 IPv6 直连和入站防火墙。不要把 IPv4 的汇报地址套用到 IPv6。 |
+| 使用代理、匿名模式或指定网卡 | 保留隐私设置。实验工具不会为探测而自动关闭这些限制。 |
 
-Refer to the [INSTALL] file.
+- **只想使用客户端**：可查看[增强版上游发布页](https://github.com/c0re100/qBittorrent-Enhanced-Edition/releases)或 [qBittorrent 官方下载页](https://www.qbittorrent.org/download)。这些安装包不包含本分支的实验工具。
+- **从源码构建**：参阅 [INSTALL](INSTALL)。客户端使用 C++、Qt 和 [libtorrent](https://libtorrent.org/)，构建客户端不需要运行 Python 或 Docker 实验。
+- **复现实验**：参阅[独立工具说明](qbt-punch/README.md)。默认离线测试不需要真实种子、家庭光猫或公网服务。
 
-[INSTALL]: INSTALL
+## 我们测了什么
 
-## License
+在隔离网络里，客户端从 18080 发起一次 TCP STUN，外层模拟 NAT 分配 45678。独立 Peer 不知道客户端的本地端口，只从测试 Tracker 取回地址：
 
-Refer to the [COPYING] file.
+```text
+独立 Peer → 模拟公网 :45678 → 光猫 WAN :18080 → BT 测试监听器 :50000
+```
 
-[COPYING]: COPYING
+测试要求对端完成标准 BitTorrent 握手，而不只是连通一个 TCP 端口。入口有效时不重复查询 STUN；有对应的 IPv4 TCP Peer 流量时不额外保活，空闲时每 10 秒发起一次短连接。入口失效后撤销临时汇报，换端口后重新验证。
 
-## PGP Public Key
+| 验证层级 | 结果 |
+| --- | --- |
+| Python 单元与回环替身集成 | [218 项通过](qbt-punch/tests/README.md#全量验收)，包含隐私检查和用户配置恢复 |
+| 内层 OpenWrt / MiniUPnPd | [19 项及 2 项补测通过](qbt-punch/tests/openwrt/README.md) |
+| 双层虚拟 NAT | [握手、保活、超时回退和受限网络拒绝均已验证](qbt-punch/tests/openwrt/outer/evidence.json) |
+| 真实客户端与运营商公网 | 待验证。模拟网络的行为由实验规则指定，不代表任意宽带都能打洞。 |
 
-Starting from v3.3.4 all source tarballs and binaries are signed. \
-The key currently used is 4096R/[5B7CC9A2](https://pgp.mit.edu/pks/lookup?op=get&search=0x6E4A2D025B7CC9A2) with fingerprint `D8F3DA77AAC6741053599C136E4A2D025B7CC9A2`. \
-You can also [download it](https://github.com/qbittorrent/qBittorrent/raw/master/5B7CC9A2.asc). \
-**PREVIOUSLY** the following key was used to sign the v3.3.4 source tarballs and v3.3.4 Windows installer **only**: 4096R/[520EC6F6](https://pgp.mit.edu/pks/lookup?op=get&search=0xA1ACCAE4520EC6F6) with fingerprint `F4A5FD201B117B1C2AB590E2A1ACCAE4520EC6F6`.
+下一步重点是只允许同端口转发的光猫（如 `10808 → 10808`）、真实客户端汇报和 IPv6 同端口直连。我们优先复用原生接口，避免长期维护独立的 libtorrent 分支。
 
-## Misc
+## 来源、许可与致谢
 
-For more information please visit:
-<https://www.qbittorrent.org>
+本项目源自 [qBittorrent](https://github.com/qbittorrent/qBittorrent) 和 [c0re100 的增强版](https://github.com/c0re100/qBittorrent-Enhanced-Edition)。感谢原作者、维护者和翻译贡献者。此分支的实验结果不代表上游承诺。
 
-Check out our wiki at:
-<https://wiki.qbittorrent.org>
-
-Use the forum for troubleshooting before reporting bugs:
-<https://forum.qbittorrent.org>
-
-Please report any bug (or feature request) to:
-<https://bugs.qbittorrent.org>
-
-Official IRC channel:
-[#qbittorrent on irc.libera.chat](ircs://irc.libera.chat:6697/qbittorrent)
-
------------------------------------------------------
-
-sledgehammer999 \<<sledgehammer999@qbittorrent.org>\>
+许可见 [COPYING](COPYING)。Peer 国家和地区信息使用 [DB-IP 的 IP to Country Lite 数据库](https://db-ip.com/db/download/ip-to-country-lite)，遵循 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。原项目签名与社区信息见[上游英文说明](README.en.md)，其签名不适用于本分支。
