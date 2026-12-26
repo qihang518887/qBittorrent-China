@@ -1,0 +1,26 @@
+"""Validate a fork tag against the source major and published release tags on stdin."""
+
+import re
+import sys
+from pathlib import Path
+
+TAG = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}')
+
+
+def allowed_tags(major, published):
+    versions = (tuple(map(int, tag.split('.'))) for tag in published if TAG.fullmatch(tag))
+    previous = max(versions, default=None)
+    if previous is None:
+        return {'5.4.0'} if major == 5 else set()
+    old_major, feature, patch = previous
+    if old_major != major:
+        raise SystemExit('Official major changed: review the first release number for this series.')
+    return {f'{major}.{feature}.{patch + 1}', f'{major}.{feature + 1}.0'}
+
+
+if __name__ == '__main__':
+    header = Path('src/base/version.h.in').read_text(encoding='utf-8')
+    major = int(re.search(r'^#define QBT_VERSION_MAJOR (\d+)', header, re.MULTILINE)[1])
+    allowed = allowed_tags(major, map(str.strip, sys.stdin))
+    if sys.argv[1] not in allowed:
+        raise SystemExit(f'Invalid release tag: {sys.argv[1]}. Expected: {sorted(allowed)}')

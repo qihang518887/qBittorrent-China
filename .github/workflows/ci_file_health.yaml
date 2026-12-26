@@ -3,7 +3,7 @@ name: CI - File health
 on:
   workflow_dispatch:
   push:
-    branches: [v5_3_x]
+    branches: [main]
     paths: &inputs
       - '**/*.md'
       - 'doc/**'

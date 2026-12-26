@@ -2,24 +2,40 @@ name: Release
 
 on:
   push:
-    tags: ['**']
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  windows_gui:
+  version:
     if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release sequence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+            | python3 .github/check_release.py "$GITHUB_REF_NAME"
+
+  windows_gui:
+    needs: version
     uses: ./.github/workflows/windows_gui.yml
   linux_nogui:
-    if: github.event.deleted == false
+    needs: version
     uses: ./.github/workflows/linux_nogui.yml
   linux_arm64:
-    if: github.event.deleted == false
+    needs: version
     uses: ./.github/workflows/linux_arm64.yml
 
   publish:

@@ -3,7 +3,7 @@ name: CI - Python
 on:
   workflow_dispatch:
   push:
-    branches: [v5_3_x]
+    branches: [main]
     paths: &inputs
       - '**/*.py'
       - 'src/searchengine/nova3/pyproject.toml'
