@@ -376,6 +376,14 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 check('heartbeat-restored', 18080)
                 require(prefs()['announce_port'] == 0, 'heartbeat changed preferences')
                 return
+            if mode == '--anonymous':
+                configure(anonymous_mode=True)
+                require(stream.read(1) == b'', 'anonymous mode did not revoke the test lease')
+                require(not select.select([verifier], [], [], 12)[0], 'verification restarted in anonymous mode')
+                require(prefs()['anonymous_mode'] and prefs()['announce_port'] == 0, 'privacy edit lost')
+                configure(anonymous_mode=False)
+                check('privacy-restored', 18080)
+                return
             if mode == '--user-edit':
                 with Forwarder(('127.0.0.1', 18080)) as manual:
                     configure(announce_port=manual.public_port)
@@ -447,9 +455,9 @@ def main():
         mode = sys.argv[3] if len(sys.argv) == 4 else None
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay'), 'unknown test mode')
+                         '--reprobe', '--replay', '--anonymous'), 'unknown test mode')
         retry = mode in ('--reprobe', '--replay')
-        if retry or mode == '--user-edit':
+        if retry or mode in ('--user-edit', '--anonymous'):
             env['QBT_CHINA_TEST_REPROBE'] = '1'
         idle = None
         if mode == '--native-idle':
