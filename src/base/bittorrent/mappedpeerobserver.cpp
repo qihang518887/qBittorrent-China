@@ -159,6 +159,11 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
     channel->setProxy(QNetworkProxy::NoProxy);
     channel->setReadBufferSize(128);
     const QByteArray ticket = QUuid::createUuid().toByteArray(QUuid::Id128) + ' ' + QByteArray::number(candidate) + '\n';
+    const bool requireProof = qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT");
+#ifdef QBT_USES_LIBTORRENT2
+    if (requireProof)
+        m_inboundProof->arm(ticket.left(32), m_port);
+#endif
     auto *deadline = new QTimer(channel);
     deadline->setSingleShot(true);
     connect(deadline, &QTimer::timeout, channel, &QTcpSocket::abort);
@@ -168,11 +173,16 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
         if (!allowed() || (channel->write(ticket) != ticket.size()))
             channel->abort();
     });
-    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline, source]
+    connect(channel, &QTcpSocket::readyRead, this, [this, channel, ticket, candidate, allowed, deadline, source, requireProof]
     {
         if (!channel->canReadLine() && (channel->bytesAvailable() < ticket.size()))
             return;
-        if (!allowed() || (channel->readAll() != ticket) || m_testPortActive)
+        bool verified = !requireProof;
+#ifdef QBT_USES_LIBTORRENT2
+        if (requireProof)
+            verified = m_inboundProof->consume();
+#endif
+        if (!verified || !allowed() || (channel->readAll() != ticket) || m_testPortActive)
         {
             channel->abort();
             return;
@@ -250,6 +260,9 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
     });
     connect(channel, &QTcpSocket::disconnected, this, [this, channel, allowed, source]
     {
+#ifdef QBT_USES_LIBTORRENT2
+        m_inboundProof->consume();
+#endif
         if (std::exchange(m_testPortActive, false))
         {
             m_applyPort(0);

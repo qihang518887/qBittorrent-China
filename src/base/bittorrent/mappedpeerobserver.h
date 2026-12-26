@@ -2,6 +2,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QHostAddress>
@@ -9,6 +10,9 @@
 #include <QTimer>
 
 #include "mappedpeeractivity.h"
+#ifdef QBT_USES_LIBTORRENT2
+#include "inboundproof.h"
+#endif
 
 namespace BitTorrent
 {
@@ -22,6 +26,9 @@ namespace BitTorrent
 
         using ApplyPort = std::function<void (int)>;
         MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible, ApplyPort applyPort);
+#ifdef QBT_USES_LIBTORRENT2
+        std::shared_ptr<InboundProof> inboundProof() const { return m_inboundProof; }
+#endif
 
     private:
         void startSample();
@@ -34,6 +41,9 @@ namespace BitTorrent
         const QHostAddress m_address;
         Eligibility m_eligible;
         ApplyPort m_applyPort;
+#ifdef QBT_USES_LIBTORRENT2
+        const std::shared_ptr<InboundProof> m_inboundProof = std::make_shared<InboundProof>();
+#endif
         QTimer m_timer;
         std::optional<MappedPeerActivity> m_activity;
         std::optional<bool> m_lastActive;

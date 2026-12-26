@@ -812,6 +812,10 @@ SessionImpl::SessionImpl(QObject *parent)
             Q_UNUSED(temporaryPort)
 #endif
         });
+#ifdef QBT_USES_LIBTORRENT2
+        if (qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT"))
+            m_nativeSession->add_extension(m_mappedPeerObserver->inboundProof());
+#endif
     }
 }
 

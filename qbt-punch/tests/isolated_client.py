@@ -48,6 +48,15 @@ def fixture(directory, label, url):
     return torrent, hashlib.sha1(info).digest()
 
 
+def send_proof(endpoint, nonce):
+    # Unknown info hash: libtorrent observes the challenge and rejects it without adding a torrent.
+    challenge = b'QBT!' + bytes.fromhex(nonce.decode('ascii'))
+    require(len(challenge) == 20, 'bad proof length')
+    with socket.create_connection(endpoint, timeout=4) as peer:
+        peer.sendall(b'\x13BitTorrent protocol' + bytes(8) + challenge + b'-CI0005-abcdefghijkl')
+        require(peer.recv(1) == b'', 'proof unexpectedly matched a real torrent')
+
+
 def candidate_reachable(endpoint, baseline_hash):
     class Candidate:
         def effective_announce(self):
@@ -379,7 +388,13 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 require(prefs()['announce_port'] == 0, 'invalid ticket changed preferences')
                 return
             require(candidate_reachable(('127.0.0.1', int(port)), baseline), 'candidate unreachable')
+            if igd is not None:
+                send_proof(forward.endpoint, b'0' * 32 if mode == '--bad-proof' else nonce)
             channel.sendall(ticket)
+            if mode == '--bad-proof':
+                require(stream.read(1) == b'', 'correct ticket with unrelated inbound proof accepted')
+                check('bad-proof-rejected', 18080)
+                return
             require(stream.readline(64) == b'applied\n', 'native verification rejected')
             applied_at = time.monotonic()
             before = [len(hop.connections) for hop in (forward, inner)]
@@ -480,6 +495,8 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                     check('old-generation-rejected', 18080)
                 else:
                     require(candidate_reachable(replacement.endpoint, baseline), 'replacement unreachable')
+                    if igd is not None:
+                        send_proof(replacement.endpoint, new_nonce)
                     retry.sendall(fresh)
                     require(replies.readline(64) == b'applied\n', 'replacement rejected')
                     check('native-reverified', replacement.public_port)
@@ -502,9 +519,9 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client', '--gateway-loss'),
+    require(not dual or mode in ('--reprobe', '--conflict', '--silent', '--restricted', '--wrong-client', '--gateway-loss', '--bad-proof'),
             'unknown dual mode')
-    require(dual or mode not in ('--conflict', '--silent', '--wrong-client', '--gateway-loss'), 'second target required')
+    require(dual or mode not in ('--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof'), 'second target required')
     with tempfile.TemporaryDirectory() as temp, FakeTracker(track_seeds=True, interval=1800 if dual else 30) as tracker, \
             Forwarder(('127.0.0.1', 18080)) as inner, Forwarder(inner.endpoint) as forward, \
             socket.socket() as verifier, socket.socket() as sink, \
@@ -522,7 +539,7 @@ def main():
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
-                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client', '--gateway-loss'),
+                         '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof'),
                 'unknown test mode')
         if dual:
             env['QBT_CHINA_REUSE_TCP_PORT'] = '18080'
