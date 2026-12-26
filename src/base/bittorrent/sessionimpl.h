@@ -80,6 +80,7 @@ namespace BitTorrent
     enum class MoveStorageContext;
 
     class InfoHash;
+    class MappedPeerObserver;
     class ResumeDataStorage;
     class Torrent;
     class TorrentContentRemover;
@@ -835,6 +836,7 @@ namespace BitTorrent
         SettingValue<bool> m_startPaused;
 
         lt::session *m_nativeSession = nullptr;
+        MappedPeerObserver *m_mappedPeerObserver = nullptr;
         NativeSessionExtension *m_nativeSessionExtension = nullptr;
 
         bool m_deferredConfigureScheduled = false;

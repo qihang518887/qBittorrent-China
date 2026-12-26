@@ -24,6 +24,7 @@ add_library(qbt_base STATIC
     bittorrent/ltqbitarray.h
     bittorrent/lttypecast.h
     bittorrent/mappedpeeractivity.h
+    bittorrent/mappedpeerobserver.h
     bittorrent/nativesessionextension.h
     bittorrent/nativetorrentextension.h
     bittorrent/peeraddress.h
@@ -152,6 +153,7 @@ add_library(qbt_base STATIC
     bittorrent/filterparserthread.cpp
     bittorrent/infohash.cpp
     bittorrent/ltqbitarray.cpp
+    bittorrent/mappedpeerobserver.cpp
     bittorrent/nativesessionextension.cpp
     bittorrent/nativetorrentextension.cpp
     bittorrent/peeraddress.cpp

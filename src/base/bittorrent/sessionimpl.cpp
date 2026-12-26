@@ -110,6 +110,7 @@
 #include "filterparserthread.h"
 #include "loadtorrentparams.h"
 #include "lttypecast.h"
+#include "mappedpeerobserver.h"
 #include "nativesessionextension.h"
 #include "peer_blacklist.hpp"
 #include "peer_filter_session_plugin.hpp"
@@ -779,10 +780,26 @@ SessionImpl::SessionImpl(QObject *parent)
         updateTrackersFromURL();
         m_updateTrackersFromURLTimer->start();
     }
+
+    const QHostAddress observedAddress(qEnvironmentVariable("QBT_CHINA_OBSERVE_IPV4"));
+    if ((observedAddress.protocol() == QAbstractSocket::IPv4Protocol) && observedAddress.toIPv4Address()
+        && !observedAddress.isMulticast())
+    {
+        m_mappedPeerObserver = new MappedPeerObserver(this, observedAddress, [this](const QHostAddress &address)
+        {
+            if (isAnonymousModeEnabled() || (Net::ProxyConfigurationManager::instance()->proxyConfiguration().type != Net::ProxyType::None))
+                return false;
+
+            const QStringList ips = getListeningIPs();
+            return (ips.contains(address.toString()) || ips.contains(u"0.0.0.0"_s))
+                && QNetworkInterface::allAddresses().contains(address);
+        });
+    }
 }
 
 SessionImpl::~SessionImpl()
 {
+    delete m_mappedPeerObserver;
     m_nativeSession->pause();
 
     const auto timeout = (m_shutdownTimeout >= 0) ? (static_cast<qint64>(m_shutdownTimeout) * 1000) : -1;
