@@ -1,61 +1,35 @@
 name: linux_arm64
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [v5_3_x]
-    paths: &inputs
-      - 'src/**'
-      - 'cmake/**'
-      - 'CMakeLists.txt'
-      - 'dist/unix/**'
-      - '!**/*.md'
-      - '!src/gui/**'
-      - '!src/webui/www/test/**'
-      - '!src/webui/www/*.mjs'
-      - '!src/webui/www/package.json'
-      - '!src/webui/www/tstool.py'
-      - '!src/searchengine/nova3/justfile'
-      - '!src/searchengine/nova3/pyproject.toml'
-      - '.github/workflows/cross_build.sh'
-      - '.github/workflows/linux_arm64.yml'
-  pull_request:
-    paths: *inputs
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   linux_arm64:
-    runs-on: ubuntu-latest
-    container: ghcr.io/abcfy2/musl-cross-toolchain-ubuntu:aarch64-unknown-linux-musl
-    env:
-      CROSS_HOST: aarch64-unknown-linux-musl
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/cache@v6
-        with:
-          path: .github/workflows/downloads/
-          key: arm64-downloads-${{ hashFiles('.github/workflows/cross_build.sh') }}
-
-      - name: Cross-compile qbittorrent-nox for ARM64
-        run: .github/workflows/cross_build.sh
-
-      - name: Verify ARM64 binary
+      - name: Build native ARM64 static qbittorrent-nox
         run: |
-          test -x /tmp/qbittorrent-nox
-          "${CROSS_HOST}-readelf" -h /tmp/qbittorrent-nox | grep -q AArch64
+          test "$(uname -m)" = aarch64
+          docker build --file .github/arm64.Dockerfile --output type=local,dest=out .
+
+      - name: Verify architecture, static linkage and startup
+        run: |
+          cd out
+          readelf -h qbittorrent-nox | grep AArch64
+          readelf -l -d qbittorrent-nox > elf.txt
+          if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
+          ./qbittorrent-nox --version
+          tar -czf qbittorrent-nox-linux-arm64-static.tar.gz qbittorrent-nox
 
       - uses: actions/upload-artifact@v7
         with:
-          name: linux_arm64-nox-static
-          path: .github/workflows/qbittorrent-enhanced-nox_aarch64-linux-musl_static.zip
-          archive: false
+          name: release-linux-arm64
           if-no-files-found: error
+          path: out/qbittorrent-nox-linux-arm64-static.tar.gz

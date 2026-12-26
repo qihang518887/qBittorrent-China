@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows_gui:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/windows_gui.yml
+  linux_nogui:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/linux_nogui.yml
+  linux_arm64:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/linux_arm64.yml
+
+  publish:
+    needs: [windows_gui, linux_nogui, linux_arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+
+      - name: Verify and publish all platforms together
+        working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files=(qbittorrent-windows-x64-setup.exe qbittorrent-windows-x64.zip
+                 qbittorrent-nox-x86_64.AppImage qbittorrent-nox-linux-arm64-static.tar.gz)
+          for file in "${files[@]}"; do test -s "$file"; done
+          unzip -tq qbittorrent-windows-x64.zip
+          tar -tzf qbittorrent-nox-linux-arm64-static.tar.gz | grep -Fx qbittorrent-nox
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          # A deleted or moved tag must not publish a different commit's binaries.
+          ref=$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')
+          current=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
+          test "$current" = "$GITHUB_SHA"
+          gh release create --verify-tag --generate-notes --title "qBittorrent 增强版 $GITHUB_REF_NAME" \
+            -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt

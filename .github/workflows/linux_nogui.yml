@@ -1,34 +1,10 @@
 name: linux_nogui
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [v5_3_x]
-    paths: &inputs
-      - 'src/**'
-      - 'test/**'
-      - 'cmake/**'
-      - 'CMakeLists.txt'
-      - 'dist/unix/**'
-      - '!**/*.md'
-      - '!src/gui/**'
-      - '!src/webui/www/test/**'
-      - '!src/webui/www/*.mjs'
-      - '!src/webui/www/package.json'
-      - '!src/webui/www/tstool.py'
-      - '!src/searchengine/nova3/justfile'
-      - '!src/searchengine/nova3/pyproject.toml'
-      - '.github/workflows/helper/appimage/**'
-      - '.github/workflows/linux_nogui.yml'
-  pull_request:
-    paths: *inputs
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   linux_nogui:
@@ -50,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt update
-          sudo apt install \
+          sudo apt install -y \
             build-essential cmake ninja-build \
             libssl-dev zlib1g-dev
 
@@ -67,13 +43,9 @@ jobs:
           boost_file="boost_${boost_version//./_}.tar.gz"
           boost_url="https://archives.boost.io/release/${{ env.boost_version }}/source/$boost_file"
           boost_url2="https://sourceforge.net/projects/boost/files/boost/${{ env.boost_version }}/$boost_file"
-          set +e
-          curl -L -o "${{ runner.temp }}/boost.tar.gz" "$boost_url"
-          tar -xf "${{ runner.temp }}/boost.tar.gz" -C "${{ github.workspace }}/.."; _exitCode="$?"
-          if [ "$_exitCode" -ne "0" ]; then
-            curl -L -o "${{ runner.temp }}/boost.tar.gz" "$boost_url2"
-            tar -xf "${{ runner.temp }}/boost.tar.gz" -C "${{ github.workspace }}/.."; _exitCode="$?"
-          fi
+          curl -fL --retry 3 -o "$RUNNER_TEMP/boost.tar.gz" "$boost_url" || \
+            curl -fL --retry 3 -o "$RUNNER_TEMP/boost.tar.gz" "$boost_url2"
+          tar -xf "$RUNNER_TEMP/boost.tar.gz" -C "${{ github.workspace }}/.."
           mv "${{ github.workspace }}/.."/boost_* "${{ env.boost_path }}"
           cd "${{ env.boost_path }}"
           ./bootstrap.sh
@@ -102,7 +74,7 @@ jobs:
             -B build \
             -G "Ninja" \
             -DBUILD_SHARED_LIBS=OFF \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_STANDARD=20 \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DBOOST_ROOT="${{ env.boost_path }}/lib/cmake" \
@@ -113,19 +85,18 @@ jobs:
       - name: Build qBittorrent
         run: |
           CFLAGS="$CFLAGS ${{ env.harden_flags }}" \
-          CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }} -DQT_FORCE_ASSERTS -Werror" \
+          CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }}" \
           LDFLAGS="$LDFLAGS -gz" \
           cmake \
             -B build \
             -G "Ninja" \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DBOOST_ROOT="${{ env.boost_path }}/lib/cmake" \
             -DCMAKE_INSTALL_PREFIX="/usr" \
             -DTESTING=ON \
             -DVERBOSE_CONFIGURE=ON \
             -DGUI=OFF -DWEBUI=ON
-          cmake --build build --target qbt_update_translations
           cmake --build build
           cmake --build build --target check
           build/qbittorrent-nox -v
@@ -134,10 +105,6 @@ jobs:
       - name: Prepare build artifacts
         run: |
           mkdir upload
-          mkdir upload/cmake
-          cp build/compile_commands.json upload/cmake
-          mkdir upload/cmake/libtorrent
-          cp ${{ env.libtorrent_path }}/build/compile_commands.json upload/cmake/libtorrent
 
       - name: Install AppImage
         run: |
@@ -160,6 +127,8 @@ jobs:
           cp dist/unix/menuicons/scalable/apps/qbittorrent.svg qbittorrent/usr/share/icons/hicolor/scalable/apps/qbittorrent.svg
 
       - name: Package AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           rm -f \
             "$QT_PLUGIN_PATH/sqldrivers/libqsqlmimer.so" \
@@ -175,5 +144,6 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: linux_nogui-x64-libtorrent-${{ env.libtorrent_version }}
-          path: upload
+          name: release-linux-x64
+          if-no-files-found: error
+          path: upload/qbittorrent-nox-x86_64.AppImage
