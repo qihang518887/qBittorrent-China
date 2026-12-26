@@ -30,7 +30,7 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
         record = ForwardedConnection(self.client_address[:2], False)
         with server.lock:
             server.connections.append(record)
-        if server.blocked:
+        if server.blocked or (server.admit is not None and not server.admit()):
             record.error = "blocked"
             self.request.close()
             return
@@ -90,6 +90,7 @@ class Forwarder(socketserver.ThreadingTCPServer):
         self.upstream = upstream
         self.timeout = timeout
         self.blocked = False
+        self.admit = None
         self.hang = False
         self.lock = threading.Lock()
         self.connections: list[ForwardedConnection] = []

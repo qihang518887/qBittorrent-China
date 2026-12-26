@@ -6,12 +6,14 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from qbt_punch.lease import LeaseMaintainer
+from qbt_punch.lease import LeaseMaintainer, http_heartbeat
 from qbt_punch.manager import EntryVerification, PunchManager
 from qbt_punch.webapi import QBittorrentWebClient
 from tests.support.bt_peer import bt_handshake_connect
@@ -96,6 +98,88 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
+def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
+                        clock=time.monotonic, wait=time.sleep):
+    # Model only: outbound traffic from B creates/refreshes P; inbound checks never extend it.
+    beats = []
+    proofs = []
+    expires = 0
+    active_hash = None
+
+    def mapping(peer, index):
+        nonlocal expires
+        require(peer == expected and index in (0, 1), 'unexpected STUN source or repeat')
+        expires = clock() + 16
+        return entries[index].endpoint
+
+    class Heartbeat(BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            nonlocal expires
+            if self.client_address != expected or clock() >= expires:
+                self.send_response_only(403)
+            else:
+                beats.append(clock())
+                expires = beats[-1] + 16
+                self.send_response_only(200)
+            self.send_header('Connection', 'close')
+            self.end_headers()
+
+    def verify(result, generation):
+        endpoint = (result.candidate.ip, result.candidate.port)
+        require(endpoint == entries[len(proofs)].endpoint, 'wrong generation endpoint')
+        require(candidate_reachable(endpoint, baseline), 'new candidate handshake failed')
+        proofs.append(generation)
+        return EntryVerification(*endpoint, True, True, 'two-hop handshake', generation=generation)
+
+    def healthy(lease):
+        if active_hash is None:
+            return clock() < expires
+        peers = query(active_hash)
+        require(peers == [(lease.public_ip, lease.public_port)], 'unexpected active tracker result')
+        return bt_handshake_connect(peers[0], active_hash, b'-CI0002-abcdefghijkl').ok
+
+    manager = PunchManager(client, state_path=str(root / 'renewal.json'))
+    with Forwarder(inner.endpoint) as first, Forwarder(inner.endpoint) as second, \
+            StunServer(mapping=mapping) as stun, HTTPServer(('127.0.0.1', 0), Heartbeat) as http:
+        source = free_port()
+        expected = ('127.0.0.1', source)
+        entries = (first, second)
+        first.admit = lambda: stun.connection_count == 1 and clock() < expires
+        second.admit = lambda: stun.connection_count == 2 and clock() < expires
+        worker = threading.Thread(target=http.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with LeaseMaintainer(manager, stun.server_address, bind_ip=expected[0], source_port=source,
+                                 listen_port=listener, verifier=verify, healthy=healthy, peer_active=lambda _: False,
+                                 heartbeat=lambda lease: http_heartbeat(lease, port=http.server_port)) as loop:
+                require(loop.step().action == 'applied', 'initial lease failed')
+                started = clock()
+                active_hash = check('idle-first', first.public_port)
+                for offset in (10, 20, 30):
+                    wait(max(0, started + offset - clock()))
+                    require(loop.step().code == 'kept_alive', 'idle refresh failed')
+                    require(len(beats) == offset // 10 and abs(beats[-1] - started - offset) < 2,
+                            'missing or mistimed same-source heartbeat')
+                require(stun.connection_count == 1, 'lease unexpectedly re-probed')
+                print('three same-source heartbeats, one STUN; stopping refresh', flush=True)
+                wait(17)
+                before = len(first.connections)
+                require(loop.step().action == 'restored', 'expired entry not withdrawn')
+                require(any(c.error == 'blocked' for c in first.connections[before:]), 'expired path not tested')
+                require(len(beats) == 3, 'refreshed after expiry')
+                active_hash = None
+                check('idle-expired', listener)
+                require(loop.step().action == 'applied', 'replacement lease failed')
+                require(len(proofs) == 2 and proofs[0] is not proofs[1], 'proof reused')
+                check('idle-reverified', second.public_port)
+                require(not candidate_reachable(first.endpoint, baseline), 'old entry revived')
+                require(stun.connection_count == 2, 'unexpected probe count')
+            check('idle-cleanup', listener)
+        finally:
+            http.shutdown()
+            worker.join(2)
+
+
 def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -157,7 +241,9 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
     require(prefs()['announce_port'] == 0, 'non-default baseline')
     configure(dht=False, pex=False, lsd=False, upnp=False, ssrf_mitigation=False)
     baseline = check('baseline', 18080)
-    if verifier is None:
+    if mode == '--renewal':
+        verify_idle_renewal(root, QBittorrentWebClient(origin), inner, baseline, check, query, 18080)
+    elif verifier is None:
         verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
     else:
         with verifier.accept()[0] as channel, channel.makefile('rb') as stream:
@@ -240,8 +326,8 @@ def main():
         require(len(sys.argv) in (3, 4), 'unexpected arguments')
         mode = sys.argv[3] if len(sys.argv) == 4 else None
         require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
-                         '--restricted', '--no-forward', '--inner-loss'), 'unknown test mode')
-        native = mode is not None
+                         '--restricted', '--no-forward', '--inner-loss', '--renewal'), 'unknown test mode')
+        native = mode not in (None, '--renewal')
         if native:
             verifier.bind(('127.0.0.1', 0))
             verifier.listen(1)

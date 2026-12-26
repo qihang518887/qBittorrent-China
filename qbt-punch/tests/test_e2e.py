@@ -99,7 +99,7 @@ class E2ECase(unittest.TestCase):
 
 class StandInEndToEndTests(E2ECase):
     def test_isolated_runner_lease_sequence_with_standins(self):
-        from tests.isolated_client import verify_and_restore
+        from tests.isolated_client import verify_and_restore, verify_idle_renewal
 
         def query(info_hash):
             return discover_seeds(self.tracker.announce_url, info_hash, PEER_B, 50501)
@@ -116,6 +116,11 @@ class StandInEndToEndTests(E2ECase):
                            self.listener.port)
         self.assertEqual(self.qbt.prefs['announce_port'], 0)
         self.assertEqual(len(self.qbt.preference_writes), 2)
+        self.fwd.unblock()
+        now = [100.0]
+        verify_idle_renewal(self.box.root, self.client, self.fwd, self.info_hash, check, query,
+                            self.listener.port, clock=lambda: now[-1], wait=lambda delay: now.append(now[-1] + delay))
+        self.assertEqual(self.qbt.prefs['announce_port'], 0)
 
     def test_two_hop_candidate_requires_both_forwarders(self):
         from tests.isolated_client import candidate_reachable
