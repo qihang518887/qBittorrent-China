@@ -21,6 +21,7 @@ class ForwardedConnection:
     upstream_ok: bool
     bytes_up: int = 0
     bytes_down: int = 0
+    upstream_source: tuple[str, int] | None = None
     error: str = ""
 
 
@@ -45,6 +46,7 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
             record.error = f"{type(exc).__name__}: {exc}"
             self.request.close()
             return
+        record.upstream_source = upstream.getsockname()[:2]
         record.upstream_ok = True
         try:
             sockets = [self.request, upstream]

@@ -4,6 +4,7 @@ import json
 import os
 import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -99,13 +100,43 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
+def fetch_piece(endpoint, info_hash, expected_data):
+    from tests.support.bt_peer import build_handshake, parse_handshake
+
+    with socket.create_connection(endpoint, timeout=6) as sock, sock.makefile('rb') as reader:
+        source = sock.getsockname()
+        own = b'-CI0003-abcdefghijkl'
+        sock.sendall(build_handshake(info_hash, own))
+        reply = parse_handshake(reader.read(68))
+        require(reply['info_hash'] == info_hash and reply['peer_id'] != own, 'bad seed handshake')
+        sock.sendall(b'\x00\x00\x00\x01\x02')  # interested
+        requested = False
+        for _ in range(32):
+            size, = struct.unpack('!I', reader.read(4))
+            require(size <= 65536, 'oversized peer frame')
+            frame = reader.read(size)
+            if frame == b'\x01' and not requested:  # unchoke
+                sock.sendall(struct.pack('!IBIII', 13, 6, 0, 0, len(expected_data)))
+                requested = True
+            elif frame[:1] == b'\x07':
+                require(requested and frame[1:] == bytes(8) + expected_data, 'wrong piece payload')
+                return source
+        raise RuntimeError('no piece received')
+
+
 def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
-                        clock=time.monotonic, wait=time.sleep):
+                        clock=time.monotonic, wait=time.sleep, transfer=False):
     # Model only: outbound traffic from B creates/refreshes P; inbound checks never extend it.
     beats = []
     proofs = []
     expires = 0
     active_hash = None
+    active_endpoint = None
+
+    def peer_active(lease):
+        nonlocal active_endpoint
+        observed, active_endpoint = active_endpoint, None
+        return observed == (lease.public_ip, lease.public_port)
 
     def mapping(peer, index):
         nonlocal expires
@@ -151,11 +182,37 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
         worker.start()
         try:
             with LeaseMaintainer(manager, stun.server_address, bind_ip=expected[0], source_port=source,
-                                 listen_port=listener, verifier=verify, healthy=healthy, peer_active=lambda _: False,
+                                 listen_port=listener, verifier=verify, healthy=healthy, peer_active=peer_active,
                                  heartbeat=lambda lease: http_heartbeat(lease, port=http.server_port)) as loop:
                 require(loop.step().action == 'applied', 'initial lease failed')
                 started = clock()
                 active_hash = check('idle-first', first.public_port)
+                if transfer:
+                    wait(max(0, started + 7 - clock()))
+                    endpoint, = query(active_hash)
+                    require(endpoint == first.endpoint, 'wrong tracker endpoint for transfer')
+                    data = (root / 'idle-first.bin').read_bytes()
+                    before = len(first.connections), len(inner.connections)
+                    peer = fetch_piece(endpoint, active_hash, data)
+                    outer_flow, = [c for c in first.connections[before[0]:] if c.source == peer]
+                    inner_flow, = [c for c in inner.connections[before[1]:] if c.source == outer_flow.upstream_source]
+                    for _ in range(50):
+                        if all(c.bytes_down >= 68 + 13 + len(data) for c in (outer_flow, inner_flow)):
+                            break
+                        wait(0.01)
+                    else:
+                        raise RuntimeError('piece did not cross both hops')
+                    require(clock() < expires, 'transfer missed the original lease')
+                    expires = clock() + 16
+                    active_endpoint = endpoint
+                    wait(max(0, started + 10 - clock()))
+                    require(loop.step().code == 'peer_active' and not beats, 'redundant idle heartbeat')
+                    print('two-hop piece verified; first heartbeat suppressed', flush=True)
+                    started += 10
+                    before = len(first.connections), len(inner.connections)
+                    fetch_piece(('127.0.0.1', listener), baseline, (root / 'baseline.bin').read_bytes())
+                    require(before == (len(first.connections), len(inner.connections)), 'direct flow crossed mapping')
+                    print('direct piece verified; idle heartbeat still required', flush=True)
                 for offset in (10, 20, 30):
                     wait(max(0, started + offset - clock()))
                     require(loop.step().code == 'kept_alive', 'idle refresh failed')
@@ -259,7 +316,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
     if mode == '--renewal':
-        verify_idle_renewal(root, QBittorrentWebClient(origin), inner, baseline, check, query, 18080)
+        verify_idle_renewal(root, QBittorrentWebClient(origin), inner, baseline, check, query, 18080, transfer=True)
     elif verifier is None:
         verify_and_restore(root, QBittorrentWebClient(origin), forward, baseline, check, query, 18080)
     else:
