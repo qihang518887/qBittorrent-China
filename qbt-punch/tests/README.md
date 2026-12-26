@@ -35,9 +35,10 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 | 层 | 内容 | 结果 |
 | --- | --- | --- |
 | 单元 | STUN 线格式/解析、一致性判定、能力校验、版本解析、状态文件校验 | 通过 |
-| 离线集成 | 回环 TCP STUN 服务、回环 HTTP Web API、回环 Tracker/转发、子进程 CLI | 通过（1 条已知缺口，见下） |
+| 离线集成 | 回环 TCP STUN 服务、回环 HTTP Web API、回环 Tracker/转发、子进程 CLI | 通过 |
 | 替身集成 | STUN → 入站验证 → Web API 覆盖 → Tracker announce → BT 握手 → 撤销/恢复 | 通过 |
-| 虚拟 NAT | 用用户态 NAT/端口改写器模拟真实 NAT 行为 | **未实现** |
+| 虚拟 NAT | [双层容器实验](openwrt/outer/README.md)，BT 监听器和汇报使用替身 | 指定模型通过 |
+| 真实客户端回环 | Linux x64 nox、独立维护器、临时配置与合成种子 | [通过](https://github.com/qihang518887/qBittorrent-China/actions/runs/51923424643) |
 | 真实公网 | 真实 qBittorrent + 公网 STUN + 公网 Tracker + 外部 Peer | **未验证** |
 
 ## 测试设施（`tests/support/`）
@@ -59,7 +60,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 ## 如何核对结果
 
-使用 `py -m unittest discover -s tests -t .` 核对当前提交。分层运行 `py -m tests.run` 时，部分用例可能跨层重复计入，不要把分层计数相加作为总数。
+使用 `py -m unittest discover -s tests -t .` 核对当前提交。分层运行 `py -m tests.run` 时，按同一发现规则收集后再分组。
 
 历轮发现的缺口均已被修复并有回归锁定：
 
@@ -72,20 +73,20 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 回环无 NAT 时，两台**回显**式 STUN 服务必然回报各自的本地临时端口，因而必然 `mapping_conflict`；
 断言双服务一致必须配合固定/改写映射（测试已如此构造）。这是 fixture 性质，不是产品缺陷。
 
-## 真实 qBittorrent 可执行文件：有条件但不适用
+## 真实客户端的版本限制
 
 - 检查过的一个 Windows 构建为 **v5.3.1.10**，内含 `libtorrent/1.2.20.0`。
 - `LIBTORRENT_VERSION_NUM = 10220 < 20011`，按 `loadLTSettings()` 源码该构建不会设置 `announce_port`，`check_capabilities` 必然判 `capability_gap`——**不能作为「真实客户端通过」的证据**。
-- 真实测试应使用独立配置和端口，不要复用日常实例。**本轮未启动真实客户端。**
+- 已在 GitHub 临时运行器隔离验证 [Linux x64 试用包](https://github.com/qihang518887/qBittorrent-China/actions/runs/51919228713)。这不代表 Windows 或家庭网络的实际运行结果。
 
 ## 替身边界（重要）
 
-替身测试通过 ≠ 真实客户端通过。以下均无法由本目录证明：
+以下均无法单靠替身测试证明：
 
 - 真实 qBittorrent/libtorrent 构建是否真的把 `announce_ip`/`announce_port` 用于 announce（`FakeAnnouncer` 只是按 `loadLTSettings()` 源码语义的模型）；
 - 真实 Tracker 是否接受客户端指定的 `ip`（真实 Tracker 常忽略；`ignore_client_ip` 开关可模拟）；
 - 真实 NAT 是否映射、TCP 打洞是否成功（`forwarder.py` 是端口转发，不是打洞）；
-- Web API 状态码是从源码推断的（`webapplication.cpp:404-407` 对空结果返回 **204**；`authcontroller.cpp:47/54`、`appcontroller.cpp:548` 不调用 `setResult`），未在真实实例上实测；也未使用隔离的真实实例复核。
+- 不同版本 Web API 的认证与状态码。真实回环测试使用临时配置的本机免登录，不覆盖带密码的登录流程。
 
 ## 发现的问题
 
@@ -94,6 +95,6 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 ## 全量验收
 
-在 `qbt-punch` 目录执行 `py -B -W error::ResourceWarning -m unittest discover -s tests -t .`。本轮 218 项通过，零失败、零跳过。较 210 项基线新增 8 项单次探测维护测试，含同源端口 TCP STUN 切换到 HTTP 保活。代理或匿名模式开启后禁止探测和新增覆盖，仍可撤销，并保留用户中途修改。
+在 `qbt-punch` 目录执行 `py -B -W error::ResourceWarning -m unittest discover -s tests -t .`。含同源端口 TCP STUN 切换到 HTTP 保活、过期验证拒绝、代理或匿名模式下撤销，以及保留用户中途修改。
 
-`py -B -m tests.run` 的显式名单漏收部分测试类并重复收录一个别名用例，不能作为全量结果。[双层 NAT 实验](openwrt/outer/README.md) 单独执行，不计入 218 项，不能证明公网入站。
+真实客户端回环验收和 [双层 NAT 实验](openwrt/outer/README.md) 单独执行，均不计入 Python 全量发现结果，也不能证明公网入站。

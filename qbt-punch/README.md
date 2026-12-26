@@ -1,6 +1,6 @@
 # qbt-punch（第一阶段：本地隔离 TCP STUN 探测与 qBittorrent 临时汇报）
 
-**离线验收**：Python 全量发现 218 项通过，零失败、零跳过。离线集成用替身，见 [测试记录](tests/README.md#全量验收)。[内层实验](tests/openwrt/README.md) 验证了 TCP 出站绑定端口与本地入站监听端口可以不同。[双层实验](tests/openwrt/outer/README.md) 验证了在指定 NAT 模型下，从 TCP STUN 到独立 Peer 握手、保活与撤销的路径。真实客户端、运营商设备、IPv6 同端口直连及公网打洞尚未实测。
+**离线验收**：[测试记录](tests/README.md#全量验收) 区分 Python 替身和真实 Linux 客户端的隔离回环测试。[内层实验](tests/openwrt/README.md) 验证了 TCP 出站绑定端口与本地入站监听端口可以不同。[双层实验](tests/openwrt/outer/README.md) 验证了在指定 NAT 模型下，从 TCP STUN 到独立 Peer 握手、保活与撤销的路径。运营商设备、IPv6 同端口直连及公网打洞尚未实测。
 
 ## 客户端只读观察模式
 
