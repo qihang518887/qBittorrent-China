@@ -86,5 +86,5 @@ jobs:
           ref=$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')
           current=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
           test "$current" = "$GITHUB_SHA"
-          gh release create --verify-tag --generate-notes --title "qBittorrent 增强版 $GITHUB_REF_NAME" \
+          gh release create --verify-tag --generate-notes --title "qBittorrent-China $GITHUB_REF_NAME" \
             -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
