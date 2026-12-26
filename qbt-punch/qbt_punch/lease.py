@@ -1,0 +1,161 @@
+"""Single-probe IPv4 maintenance. No background worker or public endpoint by default."""
+from __future__ import annotations
+
+import ipaddress
+import socket
+import time
+from dataclasses import dataclass
+from typing import Callable
+
+from .manager import EntryVerification, MaintainOutcome, MappingMaintainer, PunchManager
+from .stun import ConsistencyResult, parse_server_endpoint
+
+
+@dataclass(frozen=True)
+class Lease:
+    bind_ip: str
+    source_port: int
+    listen_port: int
+    public_ip: str
+    public_port: int
+
+
+def http_heartbeat(lease: Lease, *, host: str = '127.0.0.1', port: int = 80,
+                   allow_external: bool = False, timeout: float = 3.0) -> bool:
+    """One bounded-size HTTP HEAD exchange, no redirects, proxies or retries.
+
+    Only use as the maintainer's idle callback. Success proves transport, not
+    inbound reachability. The remote must close first for exclusive rebinding.
+    """
+    if not allow_external and not ipaddress.IPv4Address(host).is_loopback:
+        raise ValueError('external heartbeat disabled')
+    if not host or not all(c.isascii() and (c.isalnum() or c in '.-') for c in host):
+        raise ValueError('expected an IPv4 literal or DNS name')
+    target = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        sock.bind((lease.bind_ip, lease.source_port))
+        sock.connect(target)
+        sock.sendall(f'HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode('ascii'))
+        deadline = time.monotonic() + timeout
+        response = bytearray()
+        while len(response) <= 16384:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            sock.settimeout(left)
+            block = sock.recv(4096)
+            if not block:
+                return response.startswith(b'HTTP/1.') and b'\r\n\r\n' in response
+            response.extend(block)
+        return False
+
+
+class LeaseMaintainer(MappingMaintainer):
+    """One IPv4 endpoint per generation. Call step every ten seconds or use run.
+
+    healthy must confirm the *same* route, forward and inbound lease, not merely
+    a live outbound connection. peer_active must report new traffic on this
+    particular mapped inbound IPv4 TCP flow since the previous tick. Unknown
+    health fails closed; unknown traffic never suppresses an idle heartbeat.
+    """
+
+    def __init__(self, manager: PunchManager, server: str | tuple[str, int], *,
+                 bind_ip: str, source_port: int, listen_port: int,
+                 verifier: Callable[[ConsistencyResult], EntryVerification | None],
+                 healthy: Callable[[Lease], bool], peer_active: Callable[[Lease], bool],
+                 heartbeat: Callable[[Lease], bool]):
+        host, port = parse_server_endpoint(server)
+        ipaddress.IPv4Address(host)  # one numeric STUN destination, no DNS fan-out
+        if ipaddress.IPv4Address(bind_ip).is_unspecified:
+            raise ValueError('bind an explicit local IPv4 address')
+        if any(type(p) is not int or not 1 <= p <= 65535 for p in (source_port, listen_port)):
+            raise ValueError('explicit TCP ports required')
+        if source_port == listen_port:
+            raise ValueError('this mode requires separate source and listener ports')
+        self.lease: Lease | None = None
+        self._baseline = None
+        self._halted = False
+        self._healthy = healthy
+        self._peer_active = peer_active
+        self._heartbeat = heartbeat
+
+        def verify(result):
+            candidate = result.candidate
+            if (len(result.results) != 1 or not result.results[0].ok
+                    or result.results[0].local_ip != bind_ip
+                    or result.results[0].local_port != source_port
+                    or not isinstance(ipaddress.ip_address(candidate.ip), ipaddress.IPv4Address)):
+                return None
+            lease = Lease(bind_ip, source_port, listen_port, candidate.ip, candidate.port)
+            proof = verifier(result)
+            if (not isinstance(proof, EntryVerification) or not proof.reaches_qbt_listener
+                    or not proof.general_purpose or self._precondition_gap()
+                    or self._healthy(lease) is not True):
+                return None
+            if self._settings() != self._baseline:
+                self._halted = True
+                return None
+            return proof
+
+        super().__init__(manager, [(host, port)], verifier=verify,
+                         expected_listen_port=listen_port, interval=10,
+                         probe_kwargs=dict(bind_ip=bind_ip, source_port=source_port,
+                                           require_remote_close=True, min_success=1))
+
+    def _settings(self):
+        prefs = self.manager.client.get_preferences()
+        return prefs.get('announce_ip'), prefs.get('announce_port')
+
+    def _lost(self, reason: str) -> MaintainOutcome:
+        self.lease = None
+        out = self._revoke('lease_restored', reason)
+        if out.restore_report and out.restore_report.skipped_user_modified_fields:
+            self._halted = True
+        return out
+
+    def step(self) -> MaintainOutcome:
+        try:
+            return self._tick()
+        except Exception as exc:
+            self.lease = None
+            if self.manager.has_active_override():
+                return self._lost(f'lease error: {exc}')
+            raise
+
+    def _tick(self) -> MaintainOutcome:
+        current = self.lease
+        if self.manager.has_active_override():
+            if current is None:
+                return self._lost('recover previous or incomplete override before probing')
+            gap = self._precondition_gap()
+            if gap:
+                return self._lost(gap)
+            if self._settings() != (current.public_ip, current.public_port):
+                self._halted = True
+                return self._lost('user edited announce preferences')
+            if self._healthy(current) is not True:
+                return self._lost('route, forward or entry lost')
+            if self._peer_active(current) is True:
+                return MaintainOutcome('noop', 'peer_active', 'mapped IPv4 TCP traffic')
+            gap = self._precondition_gap()
+            if gap:
+                return self._lost(gap)
+            if self._heartbeat(current) is not True:
+                return self._lost('idle heartbeat failed')
+            return MaintainOutcome('noop', 'kept_alive', 'idle TCP heartbeat sent')
+
+        self.lease = None
+        if self._baseline is None:
+            self._baseline = self._settings()
+        if self._halted or self._settings() != self._baseline:
+            self._halted = True
+            return MaintainOutcome('refused', 'user_edit', 'restart explicitly after user edits')
+        out = super().step()
+        if out.action == 'applied':
+            c = out.consistency.candidate
+            self.lease = Lease(self.probe_kwargs['bind_ip'], self.probe_kwargs['source_port'],
+                               self.expected_listen_port, c.ip, c.port)
+        return out

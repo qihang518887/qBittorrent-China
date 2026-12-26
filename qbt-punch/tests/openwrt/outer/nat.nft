@@ -1,0 +1,30 @@
+# Template: substitute PUBLIC_PORT, SECOND_PORT and PEER_POLICY in the runner.
+# The outer mapping is a model, not a property inferred from Linux MASQUERADE.
+table ip outerlab {
+  set live {
+    type inet_service
+    flags dynamic,timeout
+    timeout 16s
+    size 8
+  }
+  chain outbound {
+    type nat hook postrouting priority srcnat; policy accept;
+    ip saddr 10.200.0.1 ip daddr 10.210.0.2 tcp sport 18080 counter snat to 10.210.0.1:PUBLIC_PORT
+    ip saddr 10.200.0.1 ip daddr 10.210.0.3 tcp sport 18080 counter snat to 10.210.0.1:SECOND_PORT
+    ip saddr 10.200.0.1 ip daddr 10.210.0.0/24 counter masquerade
+  }
+  chain refresh {
+    type filter hook postrouting priority 110; policy accept;
+    ip saddr 10.210.0.1 ip daddr 10.210.0.0/24 tcp sport { PUBLIC_PORT, SECOND_PORT } counter update @live { tcp sport timeout 16s }
+  }
+  chain incoming {
+    type nat hook prerouting priority dstnat; policy accept;
+    ip saddr 10.210.0.0/24 ip daddr 10.210.0.1 tcp dport @live counter PEER_POLICY
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state established,related accept
+    ip saddr 10.200.0.1 ip daddr 10.210.0.0/24 tcp dport { 3478, 8080, 9000 } accept
+    ct status dnat ip daddr 10.200.0.1 tcp dport 18080 accept
+  }
+}

@@ -1,0 +1,486 @@
+﻿{
+  "startedAt": "2026-12-24T19:23:21.0040436+08:00",
+  "topology": "client 10.100.0.2 -> router 10.100.0.1/10.200.0.1 -> target1 10.200.0.2 / target2 10.200.0.3",
+  "checks": [
+    {
+      "Id": "S1_nft_table_chains_hooks",
+      "Pass": true,
+      "Note": "inet miniupnpd 含三子链、三 base hook 与三处 jump",
+      "Observed": 25
+    },
+    {
+      "Id": "S2_SOAP_Add_TCP_UDP_and_Get",
+      "Pass": true,
+      "Note": "真实 SOAP TCP/UDP 添加及查询",
+      "Observed": {
+        "addUdp": true,
+        "addTcp": true,
+        "get": true
+      }
+    },
+    {
+      "Id": "S3_nft_rules_match_mappings",
+      "Pass": true,
+      "Note": "nft 下发 DNAT 与 forward 规则",
+      "Observed": 29
+    },
+    {
+      "Id": "S4_SOAP_Delete_cleans_nft",
+      "Pass": true,
+      "Note": "删除后对应 nft 规则清空",
+      "Observed": {
+        "delTcp": true,
+        "delUdp": true
+      }
+    },
+    {
+      "Id": "A_baseline_fixed_src_port_18080",
+      "Pass": true,
+      "Note": "两台目标均观测到 10.200.0.1:18080",
+      "Observed": {
+        "target2_seen": [
+          "10.200.0.1:18080"
+        ],
+        "reply1": "ACK|1|10.200.0.2:9001|10.200.0.1:18080|A-t1-0",
+        "reply2": "ACK|1|10.200.0.3:9002|10.200.0.1:18080|A-t2-0",
+        "target1_seen": [
+          "10.200.0.1:18080"
+        ]
+      }
+    },
+    {
+      "Id": "B_outbound_src_stays_18080",
+      "Pass": true,
+      "Note": "外部 50000->内部 18080 不影响出站源端口 18080",
+      "Observed": {
+        "target2_seen": [
+          "10.200.0.1:18080"
+        ],
+        "addOk": true,
+        "target1_seen": [
+          "10.200.0.1:18080"
+        ]
+      }
+    },
+    {
+      "Id": "C_outbound_src_port_still_18080",
+      "Pass": true,
+      "Note": "外部 18080 映射存在时，出站源端口仍为 18080",
+      "Observed": [
+        "18080"
+      ]
+    },
+    {
+      "Id": "C_inbound_reaches_50000_bidir",
+      "Pass": true,
+      "Note": "target2 作为陌生 Peer 连 10.200.0.1:18080 到达 50000 并双向收发",
+      "Observed": {
+        "fromT2ReplyCount": 6,
+        "t1Reply": "ACK|2|10.100.0.2:50000|10.200.0.2:44391|C-in-from-t1-0",
+        "t1Ok": true
+      }
+    },
+    {
+      "Id": "C_real_peer_ip_preserved",
+      "Pass": true,
+      "Note": "客户端看到的对端是真实 Peer IP（未被 SNAT 成路由器地址）",
+      "Observed": {
+        "clientSawT2": [
+          "10.200.0.3:39295",
+          "10.200.0.3:39295",
+          "10.200.0.3:39295",
+          "10.200.0.3:39295",
+          "10.200.0.3:39295",
+          "10.200.0.3:39295"
+        ],
+        "clientSawT1": [
+          "10.200.0.2:44391"
+        ]
+      }
+    },
+    {
+      "Id": "C_outbound_inbound_coexist",
+      "Pass": true,
+      "Note": "已有出站连接与新入站连接同时存在且互不干扰",
+      "Observed": {
+        "outboundConnections": 1,
+        "outboundMessages": 8,
+        "inboundMessages": 6
+      }
+    },
+    {
+      "Id": "D1_upnp_first_initial_outbound_port",
+      "Pass": true,
+      "Note": "先 UPnP(53000->18080) 后从 B 出站：初始终态模拟 STUN 保活 4 个 10s 周期，WAN 端口保持 B",
+      "Observed": {
+        "seen": [
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080"
+        ],
+        "ports": [
+          "18080"
+        ]
+      }
+    },
+    {
+      "Id": "D1_after_close_switch_target_keepalive_and_inbound",
+      "Pass": true,
+      "Note": "关闭首连接后同 B 换目标到 target2 保活 4 个 10s 周期 WAN 端口仍为 B，期间独立入站成功",
+      "Observed": {
+        "replyCount": 5,
+        "keepalivePeriodsApprox10s": 4,
+        "elapsedSamplesSec": [
+          0.0,
+          10.0,
+          20.0,
+          30.01,
+          40.01
+        ],
+        "wanSrcPortsSeenByServer": [
+          "18080"
+        ],
+        "serverT2Remotes": [
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080"
+        ],
+        "outboundRepliesBeforeInbound": 2,
+        "outboundRepliesAfterInbound": 5,
+        "inboundFromT1Ok": true,
+        "inboundFromT2Ok": true,
+        "clientSawIn1": [
+          "10.200.0.2:42267"
+        ],
+        "clientSawIn2": [
+          "10.200.0.3:38887"
+        ]
+      }
+    },
+    {
+      "Id": "D2_outbound_first_then_upnp_same_conn_port",
+      "Pass": true,
+      "Note": "先出站后添加 UPnP，同一出站 TCP 跨映射前后 WAN 端口均为 B",
+      "Observed": {
+        "ports": [
+          "18080"
+        ],
+        "addAt": "19:25:53",
+        "replies": 5,
+        "openCount": 1
+      }
+    },
+    {
+      "Id": "D2_after_close_switch_target_keepalive_and_inbound",
+      "Pass": true,
+      "Note": "D2 关闭首连接后换目标保活 4 个 10s 周期 WAN 端口仍为 B，独立入站正常",
+      "Observed": {
+        "replyCount": 5,
+        "keepalivePeriodsApprox10s": 4,
+        "elapsedSamplesSec": [
+          0.0,
+          10.01,
+          20.0,
+          30.01,
+          40.01
+        ],
+        "wanSrcPortsSeenByServer": [
+          "18080"
+        ],
+        "serverT2Remotes": [
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080",
+          "10.200.0.1:18080"
+        ],
+        "outboundRepliesBeforeInbound": 2,
+        "outboundRepliesAfterInbound": 5,
+        "inboundFromT1Ok": true,
+        "inboundFromT2Ok": true,
+        "clientSawIn1": [
+          "10.200.0.2:42697"
+        ],
+        "clientSawIn2": [
+          "10.200.0.3:33857"
+        ]
+      }
+    },
+    {
+      "Id": "E1_delete_mapping1_soap_and_nft",
+      "Pass": true,
+      "Note": "DeletePortMapping 删除映射1后 nft 与查询同步清除，映射2保留",
+      "Observed": {
+        "getM1Err": "714",
+        "delOk": true,
+        "getM1Ok": false
+      }
+    },
+    {
+      "Id": "E2_new_stranger_inbound_not_forwarded",
+      "Pass": true,
+      "Note": "删除后新陌生连接不再到达客户端 50000",
+      "Observed": {
+        "fromT1": {
+          "error": "dial tcp 0.0.0.0:0->10.200.0.1:18080: connect: connection refused",
+          "exchanges": 0,
+          "ok": false,
+          "requestedLocal": "0.0.0.0:0"
+        },
+        "newDataEventsAtClient": 0,
+        "fromT2": {
+          "error": "dial tcp 0.0.0.0:0->10.200.0.1:18080: connect: connection refused",
+          "exchanges": 0,
+          "ok": false,
+          "requestedLocal": "0.0.0.0:0"
+        }
+      }
+    },
+    {
+      "Id": "E3_existing_inbound_connection_unaffected",
+      "Pass": true,
+      "Note": "删除 UPnP 规则后已建立的入站连接继续双向通信（conntrack 保持）",
+      "Observed": {
+        "afterAtClient": 7,
+        "afterReplies": 7,
+        "before": 3
+      }
+    },
+    {
+      "Id": "E4_unrelated_settings_and_mapping2_preserved",
+      "Pass": true,
+      "Note": "无关 nft/qbtlab 规则结构（忽略正常增长的计数器）/路由/miniupnpd 配置不变，映射2 正常转发",
+      "Observed": {
+        "mapping2GetOk": true,
+        "qbtlabRuleStructureSame": true,
+        "otherReply": "ACK|1|10.100.0.2:51000|10.200.0.3:34547|E-other-map-0",
+        "routesSame": true,
+        "confHashSame": true
+      }
+    },
+    {
+      "Id": "E5_conflict_outbound_18080_unaffected",
+      "Pass": true,
+      "Note": "外部 18080 映射存在期间及删除后，客户端 18080 出站源端口始终不变",
+      "Observed": {
+        "sampleCount": 9,
+        "ports": [
+          "18080"
+        ]
+      }
+    }
+  ],
+  "details": {
+    "S_nft_active": "table inet miniupnpd {\n\tchain upnp_forward {\n\t\tiif \"eth1\" th dport 18080 @nh,128,32 0xa640002 @nh,72,8 0x6 accept\n\t\tiif \"eth1\" th dport 18081 @nh,128,32 0xa640002 @nh,72,8 0x11 accept\n\t}\n\n\tchain upnp_prerouting {\n\t\tiif \"eth1\" @nh,72,8 0x6 th dport 50000 dnat ip to 10.100.0.2:18080\n\t\tiif \"eth1\" @nh,72,8 0x11 th dport 50001 dnat ip to 10.100.0.2:18081\n\t}\n\n\tchain upnp_postrouting {\n\t}\n\n\tchain hook_forward {\n\t\ttype filter hook forward priority filter; policy accept;\n\t\tjump upnp_forward\n\t}\n\n\tchain hook_prerouting {\n\t\ttype nat hook prerouting priority dstnat; policy accept;\n\t\tjump upnp_prerouting\n\t}\n\n\tchain hook_postrouting {\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\tjump upnp_postrouting\n\t}\n}",
+    "A": {
+      "target2_seen": [
+        "10.200.0.1:18080"
+      ],
+      "reply1": "ACK|1|10.200.0.2:9001|10.200.0.1:18080|A-t1-0",
+      "reply2": "ACK|1|10.200.0.3:9002|10.200.0.1:18080|A-t2-0",
+      "target1_seen": [
+        "10.200.0.1:18080"
+      ]
+    },
+    "B": {
+      "target2_seen": [
+        "10.200.0.1:18080"
+      ],
+      "addOk": true,
+      "target1_seen": [
+        "10.200.0.1:18080"
+      ]
+    },
+    "C": {
+      "addOk": true,
+      "outbound_t1_seen": [
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080"
+      ],
+      "outbound_to_t2_seen": [
+        "10.200.0.1:18080"
+      ],
+      "outbound_wan_ports_unique": [
+        "18080"
+      ],
+      "inbound_t2_replies": [
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-0",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-1",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-2",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-3",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-4",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:39295|C-in-from-t2-5"
+      ],
+      "inbound_t1_reply": "ACK|2|10.100.0.2:50000|10.200.0.2:44391|C-in-from-t1-0",
+      "client_saw_for_t2_inbound": [
+        "10.200.0.3:39295",
+        "10.200.0.3:39295",
+        "10.200.0.3:39295",
+        "10.200.0.3:39295",
+        "10.200.0.3:39295",
+        "10.200.0.3:39295"
+      ],
+      "client_saw_for_t1_inbound": [
+        "10.200.0.2:44391"
+      ],
+      "client_server_conn_count_for_t2": 6,
+      "outbound_open_count": 1
+    },
+    "D1_initial_stun_wan_seen": [
+      "10.200.0.1:18080",
+      "10.200.0.1:18080",
+      "10.200.0.1:18080",
+      "10.200.0.1:18080",
+      "10.200.0.1:18080"
+    ],
+    "D1_post_close_new_target": {
+      "replyCount": 5,
+      "keepalivePeriodsApprox10s": 4,
+      "elapsedSamplesSec": [
+        0.0,
+        10.0,
+        20.0,
+        30.01,
+        40.01
+      ],
+      "wanSrcPortsSeenByServer": [
+        "18080"
+      ],
+      "serverT2Remotes": [
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080"
+      ],
+      "outboundRepliesBeforeInbound": 2,
+      "outboundRepliesAfterInbound": 5,
+      "inboundFromT1Ok": true,
+      "inboundFromT2Ok": true,
+      "clientSawIn1": [
+        "10.200.0.2:42267"
+      ],
+      "clientSawIn2": [
+        "10.200.0.3:38887"
+      ]
+    },
+    "D2_initial_connection_pre_post_upnp": {
+      "openCount": 1,
+      "replies": [
+        "ACK|5|10.200.0.2:9001|10.200.0.1:18080|D2a-stun-0",
+        "ACK|5|10.200.0.2:9001|10.200.0.1:18080|D2a-stun-1",
+        "ACK|5|10.200.0.2:9001|10.200.0.1:18080|D2a-stun-2",
+        "ACK|5|10.200.0.2:9001|10.200.0.1:18080|D2a-stun-3",
+        "ACK|5|10.200.0.2:9001|10.200.0.1:18080|D2a-stun-4"
+      ],
+      "serverT1Remotes": [
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080"
+      ],
+      "addAt": "19:25:53"
+    },
+    "D2_post_close_new_target": {
+      "replyCount": 5,
+      "keepalivePeriodsApprox10s": 4,
+      "elapsedSamplesSec": [
+        0.0,
+        10.01,
+        20.0,
+        30.01,
+        40.01
+      ],
+      "wanSrcPortsSeenByServer": [
+        "18080"
+      ],
+      "serverT2Remotes": [
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080"
+      ],
+      "outboundRepliesBeforeInbound": 2,
+      "outboundRepliesAfterInbound": 5,
+      "inboundFromT1Ok": true,
+      "inboundFromT2Ok": true,
+      "clientSawIn1": [
+        "10.200.0.2:42697"
+      ],
+      "clientSawIn2": [
+        "10.200.0.3:33857"
+      ]
+    },
+    "E": {
+      "mapping1": "TCP 18080 -> 10.100.0.2:50000",
+      "mapping2_unrelated": "TCP 52000 -> 10.100.0.2:51000",
+      "deleteOk": true,
+      "maxReplyIndexBeforeDeleteCall": 2,
+      "afterDeleteMessageIndexThresholdExclusive": 3,
+      "postDeleteClientMessageLines": [
+        "E-old-in-4",
+        "E-old-in-5",
+        "E-old-in-6",
+        "E-old-in-7",
+        "E-old-in-8",
+        "E-old-in-9",
+        "E-old-in-10"
+      ],
+      "oldInboundMessagesAtClientBeforeDelete": 3,
+      "oldInboundMessagesAtClientAfterDelete": 7,
+      "oldInboundRepliesAfterDelete": [
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-4",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-5",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-6",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-7",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-8",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-9",
+        "ACK|1|10.100.0.2:50000|10.200.0.3:40469|E-old-in-10"
+      ],
+      "newAfterDelete_t2": {
+        "error": "dial tcp 0.0.0.0:0->10.200.0.1:18080: connect: connection refused",
+        "ok": false,
+        "reply": null
+      },
+      "newAfterDelete_t1": {
+        "error": "dial tcp 0.0.0.0:0->10.200.0.1:18080: connect: connection refused",
+        "ok": false,
+        "reply": null
+      },
+      "newDataEventsAtClientAfterDelete": 0,
+      "otherMappingReply": "ACK|1|10.100.0.2:51000|10.200.0.3:34547|E-other-map-0",
+      "clientSawOtherMappingFrom": [
+        "10.200.0.3:34547"
+      ],
+      "outboundDuringAndAfterConflictSeenByT1": [
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080",
+        "10.200.0.1:18080"
+      ],
+      "outboundUniquePorts": [
+        "18080"
+      ]
+    }
+  },
+  "finishedAt": "2026-12-24T19:28:12.7507103+08:00",
+  "passCount": 19,
+  "failCount": 0
+}

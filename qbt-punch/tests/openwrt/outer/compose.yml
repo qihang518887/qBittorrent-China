@@ -1,0 +1,49 @@
+name: qbt-outer-lab
+networks:
+  transit:
+    external: true
+    name: qbt-owrt-lab_lab-wan
+  simulated:
+    internal: true
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: 10.210.0.0/24
+          gateway: 10.210.0.254
+
+x-node: &node
+  image: qbt-owrt-lab:24.10.5
+  pull_policy: never
+  command: ["/bin/sh", "-ec", "exec sleep 3600"]
+
+services:
+  outer:
+    <<: *node
+    container_name: qbtouter-nat
+    cap_add: [NET_ADMIN]
+    sysctls:
+      net.ipv4.ip_forward: '1'
+    command: ["/bin/sh", "-ec", "ip route del default via 10.200.0.254; ip route | awk '/^default /{exit 1}'; exec sleep 3600"]
+    networks:
+      transit:
+        ipv4_address: 10.200.0.4
+      simulated:
+        ipv4_address: 10.210.0.1
+  stun:
+    <<: *node
+    container_name: qbtouter-stun
+    networks:
+      simulated:
+        ipv4_address: 10.210.0.2
+  tracker:
+    <<: *node
+    container_name: qbtouter-tracker
+    networks:
+      simulated:
+        ipv4_address: 10.210.0.3
+  peer:
+    <<: *node
+    container_name: qbtouter-peer
+    networks:
+      simulated:
+        ipv4_address: 10.210.0.4

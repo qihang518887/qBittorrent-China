@@ -1,0 +1,102 @@
+name: qbt-owrt-lab
+
+# Docker internal 网桥会在宿主侧丢弃 IP 目的地址跨子网的帧（即使目的 MAC 是路由器），
+# 无法做三层 NAT 实验。这里用非 internal 网桥 + 关闭桥 IP 转发与 masquerade + routed 网关模式，
+# 并关闭 IPv6；容器默认路由只指向实验路由器，同时容器 nftables 禁止直连宿主网关 .254。
+networks:
+  lab-lan:
+    internal: false
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_ip_forward: "false"
+      com.docker.network.bridge.gateway_mode_ipv4: "routed"
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.100.0.0/24
+          gateway: 10.100.0.254   # .254 仅供 Docker 建桥，不作实验网关；.1 留给实验路由器
+  lab-wan:
+    internal: false
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.enable_ip_forward: "false"
+      com.docker.network.bridge.gateway_mode_ipv4: "routed"
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.200.0.0/24
+          gateway: 10.200.0.254   # .254 避开实验路由器 10.200.0.1
+
+services:
+  router:
+    image: qbt-owrt-lab:24.10.5
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: qbtowrt-router
+    hostname: qbtowrt-router
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    networks:
+      lab-lan:
+        ipv4_address: 10.100.0.1
+        mac_address: "02:00:00:00:0a:01"
+      lab-wan:
+        ipv4_address: 10.200.0.1
+        mac_address: "02:00:00:00:c8:01"
+    command: ["/bin/sh", "/root/labin/router-boot.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "pidof miniupnpd >/dev/null && nft list table inet miniupnpd >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  client1:
+    image: qbt-owrt-lab:24.10.5
+    container_name: qbtowrt-client1
+    hostname: qbtowrt-client1
+    cap_add:
+      - NET_ADMIN
+    networks:
+      lab-lan:
+        ipv4_address: 10.100.0.2
+    command: ["/bin/sh", "/root/labin/client-boot.sh"]
+    depends_on:
+      router:
+        condition: service_healthy
+
+  target1:
+    image: qbt-owrt-lab:24.10.5
+    container_name: qbtowrt-target1
+    hostname: qbtowrt-target1
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TARGET_IP: 10.200.0.2
+    networks:
+      lab-wan:
+        ipv4_address: 10.200.0.2
+    command: ["/bin/sh", "/root/labin/target-boot.sh"]
+    depends_on:
+      router:
+        condition: service_healthy
+
+  target2:
+    image: qbt-owrt-lab:24.10.5
+    container_name: qbtowrt-target2
+    hostname: qbtowrt-target2
+    cap_add:
+      - NET_ADMIN
+    environment:
+      TARGET_IP: 10.200.0.3
+    networks:
+      lab-wan:
+        ipv4_address: 10.200.0.3
+    command: ["/bin/sh", "/root/labin/target-boot.sh"]
+    depends_on:
+      router:
+        condition: service_healthy

@@ -1,0 +1,90 @@
+# qbt-punch 测试（离线优先，标准库 only）
+
+本目录只放测试。生产代码在 `../qbt_punch/`，本目录不修改生产代码、根 `AGENTS.md` 或子仓库。
+
+## 运行
+
+在 `qbt-punch/` 目录下（本机 `py` 为 3.13，未安装 pytest，按约定不自行安装依赖，所以用 `unittest`）：
+
+```powershell
+cd qbt-punch
+
+# 全部
+py -m unittest discover -s tests -t . -v
+
+# 分层汇总（单元 / 离线集成 / 替身集成）
+py -m tests.run
+
+# 单个文件 / 单个用例
+py -m unittest tests.test_stun -v
+py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_prevents_dispatch -v
+```
+
+整套约 115 秒。全部用例只连 `127.0.0.1` / `::1`，不使用日常 qBittorrent 配置、真实种子或公网服务。
+
+## 分层与结果（当前实现修订版）
+
+| 层 | 内容 | 结果 |
+| --- | --- | --- |
+| 单元 | STUN 线格式/解析、一致性判定、能力校验、版本解析、状态文件校验 | 通过 |
+| 离线集成 | 回环 TCP STUN 服务、回环 HTTP Web API、回环 Tracker/转发、子进程 CLI | 通过（1 条已知缺口，见下） |
+| 替身集成 | STUN → 入站验证 → Web API 覆盖 → Tracker announce → BT 握手 → 撤销/恢复 | 通过 |
+| 虚拟 NAT | 用用户态 NAT/端口改写器模拟真实 NAT 行为 | **未实现** |
+| 真实公网 | 真实 qBittorrent + 公网 STUN + 公网 Tracker + 外部 Peer | **未验证** |
+
+## 测试设施（`tests/support/`）
+
+- `stun_server.py`：回环 TCP STUN 服务，参考 EasyTier `spawn_tcp_stun_server` 的线格式（裸 RFC 5389 STUN over TCP，无 RFC 4571 长度前缀）。行为可配：回显来源地址、固定改写映射、静默（测超时）、直接关闭、畸形包、错误响应、仅 `MAPPED-ADDRESS`；`mapping` 支持按连接变化的回调，用来模拟 NAT 端口漂移/冲突。原用例只回显来源地址，端口改写由此处另行模拟。
+- `forwarder.py`：可控 TCP 转发（`block()`/`unblock()`），模拟 NAT 端口映射与失效。**它是端口转发，不是 TCP 打洞。**
+- `fake_qbt.py`：假 qBittorrent Web API，偏好写盘持久化，可注入 4xx/5xx、写入不生效、写坏值、401 过期、无 SID Cookie 等故障。
+- `tracker.py`：本地 HTTP Tracker（记录 announce 的 `ip`/`port`，返回 compact peer 列表）；`FakeAnnouncer` 按 `loadLTSettings()` 语义（`announce_port==0` 用 `listen_port`）发出 announce。
+- `bt_peer.py`：BEP-3 握手监听端（替代 qBittorrent 的 BT 入站端口）+ 独立 Peer 握手客户端。
+
+## 覆盖内容
+
+- **STUN**：请求/响应字节、XOR IPv4/IPv6 掩码、`MAPPED-ADDRESS` 回落、属性 padding、截断/错 cookie/错 tid/错误类型、不可用地址与端口 0、双服务一致、冲突、端口改写标记、超时、半关闭、畸形包、重复端点去重、`min_success`/`require_all`、非回环拒绝。
+- **Web API**：仅回环、代理环境变量不劫持、登录（**204 + SID Cookie**、200 空 body、401 错误口令）、`setPreferences` 200/202/204 成功与 4xx/5xx 失败、401 重登一次、传输错误 `status=None`、非法 JSON。
+- **覆盖与恢复**：单次写入 `announce_ip`+`announce_port`、不动 `listen_port`、恢复回基线、映射更新不重记基线、用户只改一个字段时只恢复另一个、两边都改则不写入、应用前状态落盘失败**不下发**、重启后不重记基线、损坏状态文件不覆盖、恢复失败保留 `active=True` 可重试、跨实例恢复拒绝、状态文件不含口令、qBittorrent 重启后仍能恢复、4xx 更新不破坏旧覆盖。
+- **门禁与维护**：未验证/仅单对端/候选不符时不写；旧 libtorrent、代理、匿名模式、`listen_port` 不符时拒绝；用户中途改动 → `concurrent_setting_change`；维护器 `applied → mapping_lost_restored → 恢复后重放（基线不变）`；超时/冲突/复验失败/复验抛异常/探针抛异常；匿名/代理/网卡绑定变化**先停探测再撤销**；`run()` 用注入时钟、`stop_event`、异常不被 restore 掩盖、退出恢复不完整抛 `OverrideError`。
+- **CLI**：`probe` 退出码 0/2，`check` 0/2，`restore` 0/1/2；错误走 stderr JSON 且无 traceback。
+
+## 当前状态：全部通过
+
+`py -m unittest discover -s tests -t .` → **174/174 通过**（连续两次独立运行）；`py -m tests.run` → 175/175（其中 `test_duplicate_spelling_is_deduplicated` 同时计入单元层）。
+
+历轮发现的缺口均已被修复并有回归锁定：
+
+| 轮次 | 问题 | 修复后用例 |
+| --- | --- | --- |
+| 一 | 真实 Web API 对空结果返回 204，旧代码只接受 200/202 → 登录必定失败 | `LoginAndStatusTests` 全组 |
+| 二 | 别名 `localhost:P` 与 `127.0.0.1:P` 被重复探测 | `test_duplicate_spelling_is_deduplicated` |
+| 三 | 403 不做重登；已登录再 login 的 204 无 Cookie 被判失败；直接调用绕过绑定校验 | `test_session_expiry_403_*`、`test_repeat_login_204_*`、`test_direct_*_refuses_binding_mismatch*` |
+
+回环无 NAT 时，两台**回显**式 STUN 服务必然回报各自的本地临时端口，因而必然 `mapping_conflict`；
+断言双服务一致必须配合固定/改写映射（测试已如此构造）。这是 fixture 性质，不是产品缺陷。
+
+## 真实 qBittorrent 可执行文件：有条件但不适用
+
+- 检查过的一个 Windows 构建为 **v5.3.1.10**，内含 `libtorrent/1.2.20.0`。
+- `LIBTORRENT_VERSION_NUM = 10220 < 20011`，按 `loadLTSettings()` 源码该构建不会设置 `announce_port`，`check_capabilities` 必然判 `capability_gap`——**不能作为“真实客户端通过”的证据**。
+- 真实测试应使用独立配置和端口，不要复用日常实例。**本轮未启动真实客户端。**
+
+## 替身边界（重要）
+
+替身测试通过 ≠ 真实客户端通过。以下均无法由本目录证明：
+
+- 真实 qBittorrent/libtorrent 构建是否真的把 `announce_ip`/`announce_port` 用于 announce（`FakeAnnouncer` 只是按 `loadLTSettings()` 源码语义的模型）；
+- 真实 Tracker 是否接受客户端指定的 `ip`（真实 Tracker 常忽略；`ignore_client_ip` 开关可模拟）；
+- 真实 NAT 是否映射、TCP 打洞是否成功（`forwarder.py` 是端口转发，不是打洞）；
+- Web API 状态码是从源码推断的（`webapplication.cpp:404-407` 对空结果返回 **204**；`authcontroller.cpp:47/54`、`appcontroller.cpp:548` 不调用 `setResult`），未在真实实例上实测；也未使用隔离的真实实例复核。
+
+## 发现的问题
+
+- **204 误判（已由作者修复，本目录回归覆盖）**：修复前 `webapi.py` 只接受 200/202，真实 qBittorrent 对 `login`/`setPreferences` 返回 204，导致登录失败、覆盖路径整体不可用（失败方向是安全的：偏好未被改动）。现用例 `tests.test_webapi.LoginAndStatusTests.test_login_204_with_sid_cookie_is_success` 等覆盖。
+- 双栈去重已修复：覆盖三项全部六种排列、部分重叠、绑定族过滤及真实双栈回环连接。
+
+## 全量验收
+
+在 `qbt-punch` 目录执行 `py -B -W error::ResourceWarning -m unittest discover -s tests -t .`。本轮 218 项通过，零失败、零跳过。较 210 项基线新增 8 项单次探测维护测试，含同源端口 TCP STUN 切换到 HTTP 保活。代理或匿名模式开启后禁止探测和新增覆盖，仍可撤销，并保留用户中途修改。
+
+`py -B -m tests.run` 的显式名单漏收部分测试类并重复收录一个别名用例，不能作为全量结果。[双层 NAT 实验](openwrt/outer/README.md)单独执行，不计入 218 项，不能证明公网入站。

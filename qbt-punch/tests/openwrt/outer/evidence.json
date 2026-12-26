@@ -1,0 +1,189 @@
+[
+  [
+    "model",
+    {
+      "P": 45678,
+      "restricted": false
+    }
+  ],
+  [
+    "STUN",
+    "10.210.0.1:45678"
+  ],
+  [
+    "tracker started",
+    "10.210.0.1:45678"
+  ],
+  [
+    "verification",
+    "handshake 10.210.0.1:45678"
+  ],
+  [
+    "tracker started",
+    "10.210.0.1:45678"
+  ],
+  [
+    "independent peer",
+    "handshake 10.210.0.1:45678"
+  ],
+  [
+    "skipped additional keepalive",
+    10
+  ],
+  [
+    "skipped additional keepalive",
+    20
+  ],
+  [
+    "independent peer",
+    "handshake 10.210.0.1:45678"
+  ],
+  [
+    "keepalive",
+    [
+      [
+        0.0,
+        "10.210.0.1:45678"
+      ],
+      [
+        10.006,
+        "10.210.0.1:45678"
+      ],
+      [
+        19.999,
+        "10.210.0.1:45678"
+      ],
+      [
+        30.028,
+        "10.210.0.1:45678"
+      ]
+    ]
+  ],
+  [
+    "independent peer",
+    "handshake 10.210.0.1:45678"
+  ],
+  [
+    "live",
+    "table ip outerlab {\n\tset live {\n\t\ttype inet_service\n\t\tsize 8\n\t\tflags dynamic,timeout\n\t\ttimeout 16s\n\t\telements = { 45678 expires 15s773ms }\n\t}\n}"
+  ],
+  [
+    "independent peer",
+    "unreachable 10.210.0.1:45678 dial tcp4 10.210.0.1:45678: connect: connection refused"
+  ],
+  [
+    "tracker stopped",
+    "empty"
+  ],
+  [
+    "restored",
+    45678
+  ],
+  [
+    "model",
+    {
+      "P": 46123,
+      "restricted": false
+    }
+  ],
+  [
+    "STUN",
+    "10.210.0.1:46123"
+  ],
+  [
+    "tracker started",
+    "10.210.0.1:46123"
+  ],
+  [
+    "verification",
+    "handshake 10.210.0.1:46123"
+  ],
+  [
+    "tracker started",
+    "10.210.0.1:46123"
+  ],
+  [
+    "independent peer",
+    "handshake 10.210.0.1:46123"
+  ],
+  [
+    "model",
+    {
+      "P": 47123,
+      "restricted": true
+    }
+  ],
+  [
+    "independent peer",
+    "unreachable 10.210.0.1:46123 dial tcp4 10.210.0.1:46123: connect: connection refused"
+  ],
+  [
+    "tracker stopped",
+    "empty"
+  ],
+  [
+    "restored",
+    46123
+  ],
+  [
+    "STUN",
+    "10.210.0.1:47123"
+  ],
+  [
+    "tracker started",
+    "10.210.0.1:47123"
+  ],
+  [
+    "verification",
+    "unreachable 10.210.0.1:47123 dial tcp4 10.210.0.1:47123: connect: connection refused"
+  ],
+  [
+    "restricted destination",
+    "0.000 10.210.0.1:47124"
+  ],
+  [
+    "independent peer",
+    "unreachable 10.210.0.1:47123 dial tcp4 10.210.0.1:47123: connect: connection refused"
+  ],
+  [
+    "tracker stopped",
+    "empty"
+  ],
+  [
+    "listener",
+    "ready 10.100.0.2:50000\nBT 10.210.0.4:42252 10.100.0.2:50000\nBT 10.210.0.4:42258 10.100.0.2:50000\nBT 10.210.0.4:42266 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nBT 10.210.0.4:35068 10.100.0.2:50000\nactive 10.210.0.4:42266 10.100.0.2:50000\nBT 10.210.0.4:42796 10.100.0.2:50000\nBT 10.210.0.4:35834 10.100.0.2:50000\nBT 10.210.0.4:35836 10.100.0.2:50000"
+  ],
+  [
+    "STUN server",
+    "ready 10.210.0.2:3478\nSTUN 10.210.0.1:45678\nSTUN 10.210.0.1:46123\nSTUN 10.210.0.1:47123"
+  ],
+  [
+    "tracker log",
+    "ready 10.210.0.3:9000\nannounce 10.210.0.1:45678 started\nannounce 10.210.0.1:45678 started\nkeep 10.210.0.1:45678\nkeep 10.210.0.1:45678\nkeep 10.210.0.1:45678\nkeep 10.210.0.1:45678\nannounce 10.210.0.1:45678 stopped\nannounce 10.210.0.1:46123 started\nannounce 10.210.0.1:46123 started\nannounce 10.210.0.1:46123 stopped\nannounce 10.210.0.1:47123 started\nkeep 10.210.0.1:47124\nannounce 10.210.0.1:47123 stopped"
+  ],
+  [
+    "webapi writes",
+    [
+      {
+        "announce_ip": "10.210.0.1",
+        "announce_port": 45678
+      },
+      {
+        "announce_ip": "",
+        "announce_port": 0
+      },
+      {
+        "announce_ip": "10.210.0.1",
+        "announce_port": 46123
+      },
+      {
+        "announce_ip": "",
+        "announce_port": 0
+      }
+    ]
+  ],
+  [
+    "cleanup",
+    "complete"
+  ]
+]

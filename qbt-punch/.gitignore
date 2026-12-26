@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*state*.json
+tests/openwrt/assets/
+tests/openwrt/results/*/logs/
+tests/openwrt/results/*/nft-*.txt
+!tests/openwrt/results/outbound-first/nft-D3-active.txt

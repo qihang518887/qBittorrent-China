@@ -1,0 +1,27 @@
+﻿table inet miniupnpd {
+	chain upnp_forward {
+		iif "eth0" th dport 50000 @nh,128,32 0xa640002 @nh,72,8 0x6 accept
+	}
+
+	chain upnp_prerouting {
+		iif "eth0" @nh,72,8 0x6 th dport 18080 dnat ip to 10.100.0.2:50000
+	}
+
+	chain upnp_postrouting {
+	}
+
+	chain hook_forward {
+		type filter hook forward priority filter; policy accept;
+		jump upnp_forward
+	}
+
+	chain hook_prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		jump upnp_prerouting
+	}
+
+	chain hook_postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		jump upnp_postrouting
+	}
+}
