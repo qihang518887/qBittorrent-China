@@ -30,6 +30,11 @@ jobs:
             build-essential cmake ninja-build \
             libssl-dev zlib1g-dev
 
+      - name: Check mapped peer activity classification
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc qbt-punch/tests/mappedpeeractivity.cpp -o "$RUNNER_TEMP/peer-test"
+          "$RUNNER_TEMP/peer-test"
+
       - name: Setup ccache
         uses: Chocobo1/setup-ccache-action@v1
         with:

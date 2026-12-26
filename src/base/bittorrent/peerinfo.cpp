@@ -34,6 +34,7 @@
 
 #include "base/algorithm.h"
 #include "base/bittorrent/ltqbitarray.h"
+#include "base/bittorrent/mappedpeeractivity.h"
 #include "base/net/geoipmanager.h"
 #include "base/settingvalue.h"
 #include "base/unicodestrings.h"
@@ -209,6 +210,27 @@ PeerAddress PeerInfo::address() const
     // slow path for the others
     //return {QHostAddress(QString::fromStdString(m_nativeInfo.ip.address().to_string()))
     //    , m_nativeInfo.ip.port()};
+}
+
+void PeerInfo::sampleMappedTraffic(MappedPeerActivity &activity) const
+{
+    if (useI2PSocket() || useUTPSocket() || isLocalConnection() || isHandshake() || isConnecting()
+        || (m_nativeInfo.connection_type != lt::peer_info::standard_bittorrent))
+    {
+        return;
+    }
+
+#if LIBTORRENT_VERSION_NUM >= 20100
+    const auto local = m_nativeInfo.local_endpoint();
+#else
+    const auto &local = m_nativeInfo.local_endpoint;
+#endif
+    const PeerAddress remote = address();
+    if (!local.address().is_v4() || (remote.ip.protocol() != QAbstractSocket::IPv4Protocol))
+        return;
+
+    activity.observe({QHostAddress(local.data()).toIPv4Address(), local.port(), remote.ip.toIPv4Address(),
+        remote.port, true, totalDownload(), totalUpload()});
 }
 
 QString PeerInfo::I2PAddress() const

@@ -36,6 +36,7 @@ class QBitArray;
 
 namespace BitTorrent
 {
+    class MappedPeerActivity;
     struct PeerAddress;
 
     class PeerInfo
@@ -78,6 +79,7 @@ namespace BitTorrent
         bool isPlaintextEncrypted() const;
 
         PeerAddress address() const;
+        void sampleMappedTraffic(MappedPeerActivity &activity) const;
         QString I2PAddress() const;
         QString client() const;
         QString peerIdClient() const;

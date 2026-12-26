@@ -23,6 +23,7 @@ add_library(qbt_base STATIC
     bittorrent/loadtorrentparams.h
     bittorrent/ltqbitarray.h
     bittorrent/lttypecast.h
+    bittorrent/mappedpeeractivity.h
     bittorrent/nativesessionextension.h
     bittorrent/nativetorrentextension.h
     bittorrent/peeraddress.h
