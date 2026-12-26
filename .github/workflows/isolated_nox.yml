@@ -1,0 +1,51 @@
+name: Verify isolated Linux package
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful main Release trial run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch only a successful main trial from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+            .conclusion == "success" and .head_sha'
+          gh run download "$RUN_ID" -n release-linux-x64 -D "$RUNNER_TEMP/package"
+      - name: Exercise the extracted package without external interfaces
+        run: |
+          cd qbt-punch
+          sudo unshare --net -- bash -eu -c '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true bash -eu -c '\''
+                project=$PWD
+                cd "$1"
+                chmod +x qbittorrent-nox-x86_64.AppImage
+                ./qbittorrent-nox-x86_64.AppImage --appimage-extract >/dev/null
+                export LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib"
+                binary="$PWD/squashfs-root/usr/bin/qbittorrent-nox"
+                cd "$project"
+                exec python3 -B -m tests.isolated_client "$binary" "$2"
+              '\'' bash "$3" "$4"
+          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)"
