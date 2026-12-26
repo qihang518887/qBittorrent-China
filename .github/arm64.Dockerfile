@@ -22,9 +22,11 @@ RUN mkdir tools && cd tools && /opt/qbt/bin/qt-configure-module ../qttools-every
     -- -DFEATURE_linguist=ON -DFEATURE_assistant=OFF -DFEATURE_designer=OFF \
     && cmake --build . && cmake --install .
 
+COPY patches/libtorrent/linux-tcp-port-reuse.patch /build/linux-tcp-port-reuse.patch
 RUN git clone --depth 1 --branch v2.1.2 --recurse-submodules --shallow-submodules \
       https://github.com/arvidn/libtorrent.git lt \
     && test "$(git -C lt rev-parse HEAD)" = 6da363d2994f17c0b3c0450d124cf73a31a73847 \
+    && git -C lt apply /build/linux-tcp-port-reuse.patch \
     && cmake -S lt -B lt-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_INSTALL_PREFIX=/opt/qbt -DBUILD_SHARED_LIBS=OFF -Dstatic_runtime=ON \
       -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -Ddeprecated-functions=OFF \

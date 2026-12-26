@@ -74,6 +74,7 @@ jobs:
             https://github.com/arvidn/libtorrent.git \
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
+          git apply "${{ github.workspace }}/patches/libtorrent/linux-tcp-port-reuse.patch"
           CFLAGS="$CFLAGS ${{ env.harden_flags }}" \
           CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }}" \
           cmake \

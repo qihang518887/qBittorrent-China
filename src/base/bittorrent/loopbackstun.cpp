@@ -8,6 +8,12 @@
 #include <QRandomGenerator>
 #include <QtEndian>
 
+#ifdef Q_OS_LINUX
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
+
 using namespace BitTorrent;
 
 LoopbackStun::LoopbackStun(QObject *parent, Guard guard, Callback callback)
@@ -48,6 +54,34 @@ LoopbackStun::~LoopbackStun()
     m_socket.abort();
 }
 
+bool LoopbackStun::bindSource(QTcpSocket &socket, const quint16 port)
+{
+#ifdef Q_OS_LINUX
+    // Qt's ReuseAddressHint only sets SO_REUSEADDR on Linux. Both sides need SO_REUSEPORT before bind.
+    if (port && (qgetenv("QBT_CHINA_REUSE_TCP_PORT") == QByteArray::number(port)))
+    {
+        const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, IPPROTO_TCP);
+        if (fd < 0)
+            return false;
+        const int enable = 1;
+        sockaddr_in local {};
+        local.sin_family = AF_INET;
+        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local.sin_port = htons(port);
+        if ((::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable)) != 0)
+            || (::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) != 0)
+            || (::bind(fd, reinterpret_cast<const sockaddr *>(&local), sizeof(local)) != 0)
+            || !socket.setSocketDescriptor(fd, QAbstractSocket::BoundState))
+        {
+            ::close(fd);
+            return false;
+        }
+        return true;
+    }
+#endif
+    return socket.bind(QHostAddress::LocalHost, port, QAbstractSocket::ReuseAddressHint);
+}
+
 void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, const int timeoutMs, const Target target)
 {
     if (!m_callback || !m_request.isEmpty())
@@ -65,7 +99,7 @@ void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, con
 
     m_socket.setProxy(QNetworkProxy::NoProxy);
     m_socket.setReadBufferSize(65553);
-    if (!m_socket.bind(QHostAddress::LocalHost, sourcePort, QAbstractSocket::ReuseAddressHint))
+    if (!bindSource(m_socket, sourcePort))
     {
         finish({});
         return;

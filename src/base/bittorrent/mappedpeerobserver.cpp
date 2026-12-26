@@ -239,7 +239,7 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
                 beat->deleteLater();
             });
             QTimer::singleShot(3000, beat, [channel] { channel->abort(); });
-            if (!beat->bind(QHostAddress::LocalHost, source, QAbstractSocket::ReuseAddressHint))
+            if (!LoopbackStun::bindSource(*beat, source))
             {
                 channel->abort();
                 return;

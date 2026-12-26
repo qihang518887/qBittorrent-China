@@ -525,6 +525,7 @@ def main():
                          '--reprobe', '--replay', '--anonymous', '--conflict', '--silent', '--wrong-client', '--gateway-loss'),
                 'unknown test mode')
         if dual:
+            env['QBT_CHINA_REUSE_TCP_PORT'] = '18080'
             env['QBT_CHINA_TEST_IGD_PORT'] = str(igd.server_port)
             env['QBT_CHINA_TEST_SECOND_STUN_PORT'] = str(second.server_address[1])
             if mode == '--reprobe':
@@ -542,7 +543,7 @@ def main():
             verifier.bind(('127.0.0.1', 0))
             verifier.listen(1)
             verifier.settimeout(25)
-            env.update(QBT_CHINA_OBSERVE_IPV4='127.0.0.1', QBT_CHINA_TEST_SOURCE_PORT=str(free_port()),
+            env.update(QBT_CHINA_OBSERVE_IPV4='127.0.0.1', QBT_CHINA_TEST_SOURCE_PORT='18080' if dual else str(free_port()),
                        QBT_CHINA_TEST_STUN_PORT=str(stun.server_address[1]),
                        QBT_CHINA_TEST_VERIFY_PORT=str(verifier.getsockname()[1]))
             idle = (sink, int(env['QBT_CHINA_TEST_SOURCE_PORT']))
@@ -571,7 +572,7 @@ def main():
                             require(other.answered == (mode != '--silent'), 'wrong second response behaviour')
                             require(other.transaction_id != first.transaction_id, 'transaction reused')
                         require(not select.select([verifier], [], [], 0)[0], 'unexpected pending verification')
-                    print(option, stun.connection_count, 'native rounds from the designated source', flush=True)
+                    print(option, stun.connection_count, 'native rounds from', probe.peer, flush=True)
             finally:
                 process.terminate()
                 try:
