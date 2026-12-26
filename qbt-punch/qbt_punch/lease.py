@@ -64,7 +64,7 @@ class LeaseMaintainer(MappingMaintainer):
 
     def __init__(self, manager: PunchManager, server: str | tuple[str, int], *,
                  bind_ip: str, source_port: int, listen_port: int,
-                 verifier: Callable[[ConsistencyResult], EntryVerification | None],
+                 verifier: Callable[[ConsistencyResult, object], EntryVerification | None],
                  healthy: Callable[[Lease], bool], peer_active: Callable[[Lease], bool],
                  heartbeat: Callable[[Lease], bool]):
         host, port = parse_server_endpoint(server)
@@ -90,9 +90,11 @@ class LeaseMaintainer(MappingMaintainer):
                     or not isinstance(ipaddress.ip_address(candidate.ip), ipaddress.IPv4Address)):
                 return None
             lease = Lease(bind_ip, source_port, listen_port, candidate.ip, candidate.port)
-            proof = verifier(result)
-            if (not isinstance(proof, EntryVerification) or not proof.reaches_qbt_listener
-                    or not proof.general_purpose or self._precondition_gap()
+            generation = object()
+            proof = verifier(result, generation)
+            if (not isinstance(proof, EntryVerification) or proof.generation is not generation
+                    or proof.reaches_qbt_listener is not True or proof.general_purpose is not True
+                    or self._precondition_gap()
                     or self._healthy(lease) is not True):
                 return None
             if self._settings() != self._baseline:

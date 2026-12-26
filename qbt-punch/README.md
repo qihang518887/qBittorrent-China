@@ -31,7 +31,7 @@ with LeaseMaintainer(manager, (stun_ipv4, 3478), bind_ip=local_ipv4,
     loop.run(stop_event=stop_event)
 ```
 
-1. 绑定明确的 IPv4 地址及出站端口 B，只向一个数值 IPv4 端点发送一次 TCP STUN，要求对方先关闭。`verifier` 必须验证同一公网端点能从 Tracker 取回并到达 BT 监听器；仅有 STUN 响应不能写入。调用方负责建立并核实 M→L 转发，本模式不改变 L，也不调整网卡。
+1. 绑定明确的 IPv4 地址及出站端口 B，只向一个数值 IPv4 端点发送一次 TCP STUN，要求对方先关闭。`verifier(result, generation)` 必须验证同一公网端点能从 Tracker 取回并到达 BT 监听器，再以 `EntryVerification(..., generation=generation)` 返回本轮证据。每次重探都会换一个进程内标记，即使 IP:P 相同也拒绝旧结果。标记只用于关联回调，不能替代独立握手。调用方负责建立并核实 M→L 转发，本模式不改变 L，也不调整网卡。
 2. 每 10 秒检查隐私、绑定、监听端口、用户改动和 `healthy(lease)`。该回调必须确认网络、转发和入口仍有效，不能只看已有连接或本地端口。收到独立入站失败时返回 False；无法确认也不应返回 True。实验通过容器内核和独立 Peer 取证，实际运营商环境无法直接读取这些规则。
 3. `peer_active(lease)` 只有在该入口对应的 IPv4 TCP 流新增活动时才返回 True。否则调用 `heartbeat(lease)`。内置 `http_heartbeat` 从 B 发一条 HEAD 请求，等远端先关，不跟随重定向；默认只准回环。真实目标 `baidu.com` 需明确授权后再配置，未在本轮访问。HTTP 成功不是入站证明。
 4. 入口失效或保活失败先撤销，下一轮重新探测和验证；撤销未完成先重试。用户中途改动则保留改动并停止接管，需显式新建维护器。正常退出 `with` 自动恢复。若进程异常退出，用原状态文件恢复，详见下文。

@@ -1,6 +1,7 @@
 """Lease mode: physical loopback sockets plus deterministic loss and privacy cases."""
 import socket
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import Mock
 
@@ -17,7 +18,8 @@ class LeaseTests(ManagerCase):
         self.health = Mock(return_value=True)
         self.activity = Mock(return_value=False)
         self.beat = Mock(return_value=True)
-        self.verifier = Mock(return_value=verified())
+        self.verifier = Mock(side_effect=lambda result, generation: replace(
+            verified(port=result.candidate.port), generation=generation))
         self.probe = Mock(return_value=self.result())
         self.m = self.manager(probe_fn=self.probe)
         self.loop = self.build(self.m)
@@ -52,10 +54,30 @@ class LeaseTests(ManagerCase):
         self.beat.assert_not_called()
         self.probe.return_value = self.result(47000)
         self.health.return_value = True
-        self.verifier.return_value = verified(port=47000)
         self.applied()
         self.assertEqual(self.qbt.prefs['announce_port'], 47000)
         self.assertEqual(self.verifier.call_count, 2)
+
+    def test_same_endpoint_after_expiry_rejects_cached_proof(self):
+        self.applied()
+        old = self.verifier.call_args.args[1]
+        self.health.return_value = False
+        self.assertEqual(self.loop.step().action, 'restored')
+        self.health.return_value = True
+        self.verifier.side_effect = None
+        self.verifier.return_value = replace(verified(), generation=old)
+        self.assertEqual(self.loop.step().action, 'refused')
+        self.assertIsNot(self.verifier.call_args.args[1], old)
+        self.assertEqual(self.qbt.prefs['announce_port'], 0)
+        self.assertFalse(self.m.has_active_override())
+        self.assertEqual(len(self.qbt.preference_writes), 2)
+        self.beat.assert_not_called()
+
+    def test_truthy_strings_are_not_inbound_evidence(self):
+        self.verifier.side_effect = lambda _, generation: replace(
+            verified(), reaches_qbt_listener='false', generation=generation)
+        self.assertEqual(self.loop.step().action, 'refused')
+        self.assertFalse(self.qbt.preference_writes)
 
     def test_lost_heartbeat_revokes(self):
         self.applied()
@@ -73,9 +95,9 @@ class LeaseTests(ManagerCase):
         self.assertEqual(self.probe.call_count, 1)
 
     def test_change_during_verification(self):
-        def changed(_):
+        def changed(_, generation):
             self.qbt.prefs['announce_ip'] = '192.0.2.10'
-            return verified()
+            return replace(verified(), generation=generation)
         self.verifier.side_effect = changed
         self.assertEqual(self.loop.step().action, 'refused')
         self.assertEqual(self.loop.step().code, 'user_edit')
