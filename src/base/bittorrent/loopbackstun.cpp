@@ -64,7 +64,7 @@ void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, con
 
     m_socket.setProxy(QNetworkProxy::NoProxy);
     m_socket.setReadBufferSize(65553);
-    if (!m_socket.bind(QHostAddress::LocalHost, sourcePort, QAbstractSocket::DontShareAddress))
+    if (!m_socket.bind(QHostAddress::LocalHost, sourcePort, QAbstractSocket::ReuseAddressHint))
     {
         finish({});
         return;

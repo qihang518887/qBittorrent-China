@@ -112,6 +112,8 @@ jobs:
             https://github.com/arvidn/libtorrent.git `
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
+          git apply "$env:GITHUB_WORKSPACE/patches/libtorrent/windows-tcp-port-reuse.patch"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CFLAGS+=" /guard:cf"
           $env:CXXFLAGS+=" /guard:cf"
           $env:LDFLAGS+=" /GUARD:CF"

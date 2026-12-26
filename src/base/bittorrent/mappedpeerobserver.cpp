@@ -55,7 +55,7 @@ void MappedPeerObserver::startSample()
     {
         const auto source = qEnvironmentVariable("QBT_CHINA_TEST_SOURCE_PORT").toUShort();
         const auto server = qEnvironmentVariable("QBT_CHINA_TEST_STUN_PORT").toUShort();
-        if (source && server && (source != port) && (server != port) && (source != server))
+        if (source && server && (server != port) && (source != server))
         {
             m_probeStarted = true;
             probeLoopback(source, server, [this, port] { return (m_session->port() == port) && m_eligible(m_address); });
@@ -177,7 +177,7 @@ void MappedPeerObserver::verifyLoopback(const quint16 candidate, const quint16 s
                 beat->deleteLater();
             });
             QTimer::singleShot(3000, beat, [channel] { channel->abort(); });
-            if (!beat->bind(QHostAddress::LocalHost, source, QAbstractSocket::DontShareAddress))
+            if (!beat->bind(QHostAddress::LocalHost, source, QAbstractSocket::ReuseAddressHint))
             {
                 channel->abort();
                 return;
