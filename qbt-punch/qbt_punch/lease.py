@@ -48,7 +48,10 @@ def http_heartbeat(lease: Lease, *, host: str = '127.0.0.1', port: int = 80,
             sock.settimeout(left)
             block = sock.recv(4096)
             if not block:
-                return response.startswith(b'HTTP/1.') and b'\r\n\r\n' in response
+                status = response.partition(b'\r\n')[0].split()
+                return (b'\r\n\r\n' in response and len(status) >= 2
+                        and status[0] in (b'HTTP/1.0', b'HTTP/1.1')
+                        and len(status[1]) == 3 and status[1].isdigit() and status[1][0] == ord('2'))
             response.extend(block)
         return False
 
@@ -127,26 +130,37 @@ class LeaseMaintainer(MappingMaintainer):
                 return self._lost(f'lease error: {exc}')
             raise
 
+    def _active_gap(self, current: Lease):
+        gap = self._precondition_gap()
+        if gap:
+            return gap
+        if self._settings() != (current.public_ip, current.public_port):
+            self._halted = True
+            return 'user edited announce preferences'
+        return None
+
     def _tick(self) -> MaintainOutcome:
         current = self.lease
         if self.manager.has_active_override():
             if current is None:
                 return self._lost('recover previous or incomplete override before probing')
-            gap = self._precondition_gap()
+            gap = self._active_gap(current)
             if gap:
                 return self._lost(gap)
-            if self._settings() != (current.public_ip, current.public_port):
-                self._halted = True
-                return self._lost('user edited announce preferences')
             if self._healthy(current) is not True:
                 return self._lost('route, forward or entry lost')
-            if self._peer_active(current) is True:
-                return MaintainOutcome('noop', 'peer_active', 'mapped IPv4 TCP traffic')
-            gap = self._precondition_gap()
+            active = self._peer_active(current) is True
+            # Both callbacks may take time. Recheck before accepting activity or sending traffic.
+            gap = self._active_gap(current)
             if gap:
                 return self._lost(gap)
+            if active:
+                return MaintainOutcome('noop', 'peer_active', 'mapped IPv4 TCP traffic')
             if self._heartbeat(current) is not True:
                 return self._lost('idle heartbeat failed')
+            gap = self._active_gap(current)
+            if gap:
+                return self._lost(gap)
             return MaintainOutcome('noop', 'kept_alive', 'idle TCP heartbeat sent')
 
         self.lease = None

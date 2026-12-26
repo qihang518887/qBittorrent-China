@@ -58,7 +58,7 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
                 for sock in ready:
                     try:
                         data = sock.recv(65536)
-                    except ConnectionResetError as exc:
+                    except (ConnectionResetError, ConnectionAbortedError) as exc:
                         record.error = f"{type(exc).__name__}: {exc}"
                         return
                     if not data:

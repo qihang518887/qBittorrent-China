@@ -119,6 +119,51 @@ class LeaseTests(ManagerCase):
         self.verifier.assert_not_called()
         self.assertFalse(self.qbt.preference_writes)
 
+    def test_privacy_change_during_activity_check_revokes_even_when_active(self):
+        self.applied()
+
+        def active(_):
+            self.qbt.prefs['anonymous_mode'] = True
+            return True
+
+        self.activity.side_effect = active
+        self.assertEqual(self.loop.step().action, 'restored')
+        self.beat.assert_not_called()
+        self.assertEqual(self.qbt.prefs['announce_port'], 0)
+
+    def test_manual_port_edit_during_health_check_prevents_heartbeat(self):
+        self.applied()
+
+        def edited(_):
+            self.qbt.prefs['announce_port'] = 41414
+            return True
+
+        self.health.side_effect = edited
+        self.assertEqual(self.loop.step().action, 'restored')
+        self.beat.assert_not_called()
+        self.assertEqual(self.qbt.prefs['announce_port'], 41414)
+
+    def test_http_failure_is_not_a_successful_heartbeat(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response_only(503)
+                self.send_header('Connection', 'close')
+                self.end_headers()
+
+        with HTTPServer(('127.0.0.1', 0), Handler) as http:
+            worker = threading.Thread(target=http.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with socket.socket() as sock:
+                    sock.bind(('127.0.0.1', 0))
+                    source = sock.getsockname()[1]
+                self.applied()
+                lease = replace(self.loop.lease, source_port=source)
+                self.assertFalse(http_heartbeat(lease, port=http.server_port))
+            finally:
+                http.shutdown()
+                worker.join(2)
+
     def test_stun_then_http_same_exclusive_source(self):
         seen = []
         class Handler(BaseHTTPRequestHandler):
