@@ -115,7 +115,7 @@ jobs:
           binary="$PWD/build/qbittorrent-nox"
           host_net=$(stat -Lc %i /proc/self/ns/net)
           cd qbt-punch
-          for mode in --native --native-idle --reprobe --replay --user-edit \
+          for mode in --observe --native --native-idle --reprobe --replay --user-edit \
               --dual-reprobe --dual-conflict --dual-silent --dual-restricted --dual-wrong-client --dual-gateway-loss \
               --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket; do
             sudo unshare --net -- bash -eu -c '

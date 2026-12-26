@@ -543,6 +543,7 @@ SessionImpl::SessionImpl(QObject *parent)
     , m_includeOverheadInLimits(BITTORRENT_SESSION_KEY(u"IncludeOverheadInLimits"_s), false)
     , m_announceIP(BITTORRENT_SESSION_KEY(u"AnnounceIP"_s))
     , m_announcePort(BITTORRENT_SESSION_KEY(u"AnnouncePort"_s), 0)
+    , m_observedIPv4(BITTORRENT_SESSION_KEY(u"ObservedIPv4"_s))
     , m_maxConcurrentHTTPAnnounces(BITTORRENT_SESSION_KEY(u"MaxConcurrentHTTPAnnounces"_s), 50)
     , m_isReannounceWhenAddressChangedEnabled(BITTORRENT_SESSION_KEY(u"ReannounceWhenAddressChanged"_s), false)
     , m_stopTrackerTimeout(BITTORRENT_SESSION_KEY(u"StopTrackerTimeout"_s), 2)
@@ -782,7 +783,39 @@ SessionImpl::SessionImpl(QObject *parent)
         m_updateTrackersFromURLTimer->start();
     }
 
-    const QHostAddress observedAddress(qEnvironmentVariable("QBT_CHINA_OBSERVE_IPV4"));
+    configureInboundObservation();
+}
+
+QString SessionImpl::observedIPv4() const
+{
+    return m_observedIPv4;
+}
+
+void SessionImpl::setObservedIPv4(const QString &address)
+{
+    const QHostAddress ip {address.trimmed()};
+    if (!address.trimmed().isEmpty() && ((ip.protocol() != QAbstractSocket::IPv4Protocol)
+        || !ip.toIPv4Address() || ip.isMulticast() || (ip == QHostAddress::Broadcast)
+        || !QNetworkInterface::allAddresses().contains(ip)))
+        return;
+    if (observedIPv4() == ip.toString())
+        return;
+
+    m_observedIPv4 = ip.toString();
+    if (!qEnvironmentVariableIsSet("QBT_CHINA_OBSERVE_IPV4"))
+        configureInboundObservation();
+}
+
+QString SessionImpl::inboundObservationStatus() const
+{
+    return m_mappedPeerObserver ? m_mappedPeerObserver->status() : u"off"_s;
+}
+
+void SessionImpl::configureInboundObservation()
+{
+    delete m_mappedPeerObserver;
+    m_mappedPeerObserver = nullptr;
+    const QHostAddress observedAddress {qEnvironmentVariable("QBT_CHINA_OBSERVE_IPV4", observedIPv4())};
     if ((observedAddress.protocol() == QAbstractSocket::IPv4Protocol) && observedAddress.toIPv4Address()
         && !observedAddress.isMulticast())
     {
@@ -813,7 +846,7 @@ SessionImpl::SessionImpl(QObject *parent)
 #endif
         });
 #ifdef QBT_USES_LIBTORRENT2
-        if (qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT"))
+        if (qEnvironmentVariableIsSet("QBT_CHINA_OBSERVE_IPV4") && qEnvironmentVariableIsSet("QBT_CHINA_TEST_SECOND_STUN_PORT"))
             m_nativeSession->add_extension(m_mappedPeerObserver->inboundProof());
 #endif
     }

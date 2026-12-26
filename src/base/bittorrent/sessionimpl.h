@@ -390,6 +390,9 @@ namespace BitTorrent
         void setAnnounceIP(const QString &ip) override;
         int announcePort() const override;
         void setAnnouncePort(int port) override;
+        QString observedIPv4() const override;
+        void setObservedIPv4(const QString &address) override;
+        QString inboundObservationStatus() const override;
         int maxConcurrentHTTPAnnounces() const override;
         void setMaxConcurrentHTTPAnnounces(int value) override;
         bool isReannounceWhenAddressChangedEnabled() const override;
@@ -599,6 +602,7 @@ namespace BitTorrent
         void processBannedIPs(lt::ip_filter &filter);
         QStringList getListeningIPs() const;
         void configureListeningInterface();
+        void configureInboundObservation();
         void enableTracker(bool enable);
         void enableBandwidthScheduler();
         void populateAdditionalTrackers();
@@ -741,6 +745,7 @@ namespace BitTorrent
         CachedSettingValue<bool> m_includeOverheadInLimits;
         CachedSettingValue<QString> m_announceIP;
         CachedSettingValue<int> m_announcePort;
+        CachedSettingValue<QString> m_observedIPv4;
         CachedSettingValue<int> m_maxConcurrentHTTPAnnounces;
         CachedSettingValue<bool> m_isReannounceWhenAddressChangedEnabled;
         CachedSettingValue<int> m_stopTrackerTimeout;

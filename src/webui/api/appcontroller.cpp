@@ -527,6 +527,8 @@ void AppController::preferencesAction()
     data[u"announce_to_all_tiers"_s] = session->announceToAllTiers();
     data[u"announce_ip"_s] = session->announceIP();
     data[u"announce_port"_s] = session->announcePort();
+    data[u"observed_ipv4"_s] = session->observedIPv4();
+    data[u"inbound_observation_status"_s] = session->inboundObservationStatus();
     data[u"max_concurrent_http_announces"_s] = session->maxConcurrentHTTPAnnounces();
     data[u"stop_tracker_timeout"_s] = session->stopTrackerTimeout();
     // Peer Turnover
@@ -1265,6 +1267,8 @@ void AppController::setPreferencesAction()
     }
     if (hasKey(u"announce_port"_s))
         session->setAnnouncePort(it.value().toInt());
+    if (hasKey(u"observed_ipv4"_s) && (it.value().metaType().id() == QMetaType::QString))
+        session->setObservedIPv4(it.value().toString());
     if (hasKey(u"max_concurrent_http_announces"_s))
         session->setMaxConcurrentHTTPAnnounces(it.value().toInt());
     if (hasKey(u"stop_tracker_timeout"_s))

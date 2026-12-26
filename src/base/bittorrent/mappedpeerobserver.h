@@ -26,6 +26,7 @@ namespace BitTorrent
 
         using ApplyPort = std::function<void (int)>;
         MappedPeerObserver(Session *session, const QHostAddress &address, Eligibility eligible, ApplyPort applyPort);
+        QString status() const;
 #ifdef QBT_USES_LIBTORRENT2
         std::shared_ptr<InboundProof> inboundProof() const { return m_inboundProof; }
 #endif

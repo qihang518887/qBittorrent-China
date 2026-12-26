@@ -332,6 +332,23 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         configure(queueing_enabled=False)
     baseline = check('baseline', 18080)
 
+    if mode == '--observe':
+        require(prefs()['inbound_observation_status'] == 'off' and not prefs()['observed_ipv4'], 'enabled by default')
+        configure(observed_ipv4='127.0.0.1')
+        wait_for(lambda: prefs()['inbound_observation_status'] in ('idle', 'inbound_activity'), 'no passive sample')
+        for invalid in ('192.0.2.1', '::1', '0.0.0.0', 'not-an-address', 123):
+            api('app/setPreferences', json=json.dumps({'observed_ipv4': invalid}))
+            require(prefs()['observed_ipv4'] == '127.0.0.1', 'invalid observation address accepted')
+        configure(anonymous_mode=True)
+        require(prefs()['inbound_observation_status'] == 'restricted', 'anonymous observation not suspended')
+        configure(observed_ipv4='')
+        require(prefs()['inbound_observation_status'] == 'off', 'passive observation still enabled')
+        configure(anonymous_mode=False)
+        require(prefs()['announce_port'] == 0 and prefs()['announce_ip'] == '', 'passive observation changed announce')
+        check('observer-disabled', 18080)
+        print('passive observation: off, sample, invalid input, privacy guard and disable OK', flush=True)
+        return
+
     def check_existing(expected):
         if not check_reannounce:
             return
@@ -554,7 +571,7 @@ def main():
         config.parent.mkdir(parents=True)
         config.write_text('[Preferences]\nWebUI\\Address=127.0.0.1\nWebUI\\LocalHostAuth=false\n')
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
-        require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry',
+        require(mode in (None, '--observe', '--native', '--wrong-ticket', '--user-edit', '--expiry',
                          '--restricted', '--no-forward', '--inner-loss', '--renewal', '--native-idle',
                          '--reprobe', '--replay', '--anonymous', *dual_only),
                 'unknown test mode')
@@ -572,7 +589,7 @@ def main():
             sink.bind(('127.0.0.1', 0))
             sink.listen(2)
             env['QBT_CHINA_TEST_IDLE_PORT'] = str(sink.getsockname()[1])
-        native = mode not in (None, '--renewal')
+        native = mode not in (None, '--renewal', '--observe')
         if native:
             verifier.bind(('127.0.0.1', 0))
             verifier.listen(1)
@@ -588,6 +605,8 @@ def main():
             try:
                 exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement,
                          check_reannounce=dual and mode == '--reprobe', igd=igd)
+                if mode == '--observe':
+                    require(stun.connection_count == 0, 'passive observation triggered probes')
                 if native:
                     require(stun.connection_count == (2 if retry else 1), 'unexpected native probe count')
                     for probe in stun.state.connections:

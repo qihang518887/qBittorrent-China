@@ -31,6 +31,17 @@ MappedPeerObserver::MappedPeerObserver(Session *session, const QHostAddress &add
     m_timer.start(10000);
 }
 
+QString MappedPeerObserver::status() const
+{
+    if (!m_eligible(m_address))
+        return QStringLiteral("restricted");
+    if (m_testPortActive)
+        return QStringLiteral("verified_loopback");
+    if (!m_lastActive || (m_session->port() != m_port))
+        return QStringLiteral("waiting");
+    return *m_lastActive ? QStringLiteral("inbound_activity") : QStringLiteral("idle");
+}
+
 void MappedPeerObserver::reset()
 {
     m_activity.reset();
@@ -53,7 +64,7 @@ void MappedPeerObserver::startSample()
         m_activity.emplace(m_address.toIPv4Address(), static_cast<quint16>(port));
     }
 
-    if (!m_probeStarted && (m_address == QHostAddress::LocalHost))
+    if (!m_probeStarted && (m_address == QHostAddress::LocalHost) && qEnvironmentVariableIsSet("QBT_CHINA_OBSERVE_IPV4"))
     {
         const auto source = qEnvironmentVariable("QBT_CHINA_TEST_SOURCE_PORT").toUShort();
         const auto server = qEnvironmentVariable("QBT_CHINA_TEST_STUN_PORT").toUShort();
