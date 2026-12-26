@@ -31,8 +31,8 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
         with server.lock:
             server.connections.append(record)
         if server.blocked:
-            self.request.close()
             record.error = "blocked"
+            self.request.close()
             return
         if server.hang:
             # Never answer: caller-side connect timeout test.
@@ -56,7 +56,11 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
                 if not ready:
                     continue
                 for sock in ready:
-                    data = sock.recv(65536)
+                    try:
+                        data = sock.recv(65536)
+                    except ConnectionResetError as exc:
+                        record.error = f"{type(exc).__name__}: {exc}"
+                        return
                     if not data:
                         return
                     other = upstream if sock is self.request else self.request

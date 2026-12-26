@@ -82,8 +82,12 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         require(applied.action == 'applied', applied.detail)
         active_hash = check('override', forward.public_port)
         forward.block()
+        before = len(forward.connections)
         restored = loop.step()
+        require(any(conn.error == 'blocked' for conn in forward.connections[before:]),
+                'no independent inbound attempt reached the blocked entry')
         require(restored.action == 'restored' and restored.code == 'lease_restored', restored.detail)
+        print('blocked inbound confirmed; lease automatically restored', flush=True)
         require(not manager.has_active_override(), 'active lease after loss')
         require(stun.connection_count == 1, 'unexpected repeat probe')
         check('restored', listen_port)

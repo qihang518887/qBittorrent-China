@@ -22,6 +22,12 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 整套约 115 秒。全部用例只连 `127.0.0.1` / `::1`，不使用日常 qBittorrent 配置、真实种子或公网服务。
 
+## 独立验证 Linux 试用包
+
+在 GitHub Actions 手动运行 [Verify isolated Linux package](../../.github/workflows/isolated_nox.yml)，输入本仓库 `main` 上成功的手动 Release 运行编号。该任务不重新编译、不发布，只用当前测试脚本验证指定版本的 Linux x64 包；脚本与包可能来自不同提交，记录结论时应同时注明两个版本。
+
+测试仅在独立网络命名空间中以非特权用户运行。先验证只存在回环网卡，再启动临时配置的 nox。候选目录供前置握手使用，另一台本地 Tracker 只接收客户端实际汇报。基线、临时覆盖、撤销后各使用不同的合成私有种子，避免依赖重汇报间隔。该测试不证明存量任务的重汇报时机，也不证明家庭网络中的 NAT 可达性。
+
 ## 分层与结果（当前实现修订版）
 
 | 层 | 内容 | 结果 |
