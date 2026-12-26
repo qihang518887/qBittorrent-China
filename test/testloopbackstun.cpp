@@ -1,4 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef _WIN32
+#include <memory>
+#include <string>
+
+#include <libtorrent/session.hpp>
+#include <libtorrent/session_params.hpp>
+#include <libtorrent/settings_pack.hpp>
+#endif
+
 #include <QHostAddress>
 #include <QNetworkProxy>
 #include <QTcpServer>
@@ -22,6 +31,9 @@ private slots:
         QTest::newRow("guard withdrawn") << 3;
         QTest::newRow("guard denied") << 4;
         QTest::newRow("source busy") << 5;
+#ifdef Q_OS_WIN
+        QTest::newRow("shared libtorrent IPv4 listener") << 6;
+#endif
     }
 
     void testProbe()
@@ -36,6 +48,24 @@ private slots:
         const quint16 source = reservation.serverPort();
         if (mode != 5)
             reservation.close();
+#ifdef Q_OS_WIN
+        std::unique_ptr<lt::session> listener;
+        if (mode == 6)
+        {
+            lt::session_params params;
+            auto &settings = params.settings;
+            settings.set_str(lt::settings_pack::listen_interfaces, "127.0.0.1:" + std::to_string(source));
+            settings.set_str(lt::settings_pack::dht_bootstrap_nodes, "");
+            settings.set_bool(lt::settings_pack::enable_dht, false);
+            settings.set_bool(lt::settings_pack::enable_lsd, false);
+            settings.set_bool(lt::settings_pack::enable_upnp, false);
+            settings.set_bool(lt::settings_pack::enable_natpmp, false);
+            settings.set_bool(lt::settings_pack::listen_system_port_fallback, false);
+            settings.set_int(lt::settings_pack::max_retry_port_bind, 0);
+            listener = std::make_unique<lt::session>(params);
+            QTRY_COMPARE(listener->listen_port(), source);
+        }
+#endif
         bool allowed = (mode != 4);
         int callbacks = 0;
         LoopbackStun::Result result;
@@ -45,11 +75,18 @@ private slots:
             result = value;
         });
         probe.start(source, server.serverPort(), (mode == 2) ? 1000 : 4000);
-        if (mode < 4)
+        if ((mode < 4) || (mode == 6))
         {
             QTRY_VERIFY(server.hasPendingConnections());
             QTcpSocket *peer = server.nextPendingConnection();
             QCOMPARE(peer->peerPort(), source);
+            if (mode == 6)
+            {
+                QTcpSocket incoming;
+                incoming.setProxy(QNetworkProxy::NoProxy);
+                incoming.connectToHost(QHostAddress::LocalHost, source);
+                QVERIFY(incoming.waitForConnected(2000));
+            }
             QTRY_COMPARE(peer->bytesAvailable(), 20);
             const QByteArray request = peer->readAll();
             QCOMPARE(request.left(8), QByteArray::fromHex("000100002112a442"));
@@ -66,7 +103,7 @@ private slots:
                 peer->disconnectFromHost();
         }
         QTRY_COMPARE(callbacks, 1);
-        QCOMPARE(result.has_value(), mode == 0);
+        QCOMPARE(result.has_value(), (mode == 0) || (mode == 6));
         if (result)
         {
             QCOMPARE(result->ip, 0xcb007101U);
