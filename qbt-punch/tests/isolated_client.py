@@ -228,7 +228,20 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             'Referer': origin + '/', 'Content-Type': 'multipart/form-data; boundary=qbtFixture'})
         with opener.open(req, timeout=5) as response:
             require(json.load(response)['success_count'] == 1, 'fixture rejected')
-        wait_for(lambda: bool(query(info_hash)), label + ': no seed announce')
+        try:
+            wait_for(lambda: bool(query(info_hash)), label + ': no seed announce')
+        except RuntimeError:
+            tasks = json.loads(api('torrents/info?hashes=' + info_hash.hex()))
+            statuses = json.loads(api('torrents/trackers?hash=' + info_hash.hex())) if tasks else []
+            print(label, 'task state/progress:', [(t['state'], t['progress']) for t in tasks],
+                  'tracker status:', [(t['status'], t.get('msg', '')) for t in statuses],
+                  'queue enabled:', prefs()['queueing_enabled'], flush=True)
+            with tracker.lock:
+                events = [(r.params.get('event'), r.params.get('left'), r.reported_port)
+                          for r in tracker.announces if r.info_hash_hex == info_hash.hex()
+                          and r.reported_port != 51001]
+            print(label, 'client announces:', events, flush=True)
+            raise
         endpoints = query(info_hash)
         require(endpoints == [('127.0.0.1', expected_port)], f'{label}: unexpected tracker endpoints {endpoints}')
         attempt = bt_handshake_connect(endpoints[0], info_hash, b'-CI0001-abcdefghijkl')
