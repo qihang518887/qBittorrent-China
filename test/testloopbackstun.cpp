@@ -23,6 +23,20 @@ class TestLoopbackStun final : public QObject
     Q_OBJECT
 
 private slots:
+    void testGatewayDescription()
+    {
+        const QUrl root {QStringLiteral("http://10.100.0.1:5000/igd/root.xml")};
+        const QByteArray xml = QByteArrayLiteral("<root><device><serviceList><service>"
+            "<controlURL>../upnp/wan</controlURL><serviceType>urn:schemas-upnp-org:service:WANIPConnection:2</serviceType>"
+            "</service></serviceList></device></root>");
+        const auto found = GatewayMapping::findControl(xml, root);
+        QCOMPARE(found.url, QUrl(QStringLiteral("http://10.100.0.1:5000/upnp/wan")));
+        QCOMPARE(found.service, QByteArrayLiteral("urn:schemas-upnp-org:service:WANIPConnection:2"));
+        QVERIFY(GatewayMapping::findControl(QByteArray(xml).replace("../upnp/wan", "http://10.100.0.2/control"), root).url.isEmpty());
+        QVERIFY(GatewayMapping::findControl(QByteArray(xml).replace("WANIPConnection:2", "WANCommonInterfaceConfig:1"), root).url.isEmpty());
+        QVERIFY(GatewayMapping::findControl(xml.chopped(1), root).url.isEmpty());
+    }
+
     void testGatewayMapping()
     {
         const QByteArray xml = QByteArrayLiteral("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"><s:Body>"

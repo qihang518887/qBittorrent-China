@@ -560,7 +560,7 @@ def main():
                 'unknown test mode')
         if dual:
             env['QBT_CHINA_REUSE_TCP_PORT'] = '18080'
-            env['QBT_CHINA_TEST_IGD_PORT'] = str(igd.server_port)
+            env['QBT_CHINA_TEST_IGD_PORT'] = str(igd.discovery_port)
             env['QBT_CHINA_TEST_SECOND_STUN_PORT'] = str(second.server_address[1])
             if mode == '--reprobe':
                 env['QBT_CHINA_TEST_IPV6'] = '1'
@@ -597,7 +597,8 @@ def main():
                         expected = 0 if mode in ('--conflict', '--silent') else stun.connection_count
                         if mode == '--gateway-loss':
                             expected += 1
-                        require(igd.valid == igd.requests == expected, 'incorrect TCP mapping lookup')
+                        require(igd.searches == igd.descriptions == igd.valid == igd.requests == expected,
+                                'incorrect discovery or TCP mapping lookup')
                         print(option, igd.valid, 'valid gateway lookups', flush=True)
                         require(second.connection_count == stun.connection_count, 'missing or repeated second probe')
                         for first, other in zip(stun.state.connections, second.state.connections):

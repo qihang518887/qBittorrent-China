@@ -34,6 +34,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 ### 双跳转发及保活
 
+- `QBT_CHINA_TEST_IGD_PORT` 指向回环 SSDP 的 UDP 端口。每次发送单播 M-SEARCH，读取返回的设备描述，再解析同一地址的 WANIPConnection 1/2 或 WANPPPConnection 1 控制路径。替身每次更换描述地址和控制路径，旧地址失效。只查询映射，不执行新增或删除。尚未向家庭网关发包。
 - 双目标验证要求客户端实际收到携带本轮随机标记的 TCP 入站握手。验证端将 `QBT!` 和 16 字节标记放入临时握手的 info hash，原生扩展关联新入站端点、BT 监听端口和未知种子回调，始终拒绝添加该种子。`--dual-bad-proof` 用正确回执和错误入站标记验证拒绝路径。普通 Peer 的真实种子握手另行验证，不要求其实现此协议。
 - Linux 双目标用例将 `QBT_CHINA_REUSE_TCP_PORT`、探测源端口和 BT 监听端口都设为 `18080`。构建时给 libtorrent 2.1.2 应用 [Linux 补丁](../../patches/libtorrent/linux-tcp-port-reuse.patch)，仅对显式指定端口的普通 IPv4 TCP 监听启用 `SO_REUSEPORT`，Qt 的探测和保活在绑定前也启用该选项。绑定失败不另选端口。删除该环境变量并重启即恢复原监听行为；历史分端口测试不作为同端口验收结果。
 - 手动运行 `linux_nogui` 可单独复验 Linux 客户端，不发布。`--dual-gateway-loss` 先让同源保活在第 10 秒成功，再把回环网关条目改到另一台主机。第 15 秒应因归属改变而撤销，不等到第 30 秒自然到期，并且第 20 秒不得继续保活。
