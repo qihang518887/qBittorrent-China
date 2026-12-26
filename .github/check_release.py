@@ -6,17 +6,21 @@ from collections.abc import Iterable
 from pathlib import Path
 
 TAG = re.compile(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}')
+FIRST_RELEASE = '4.5.0'
+SOURCE_MAJOR = 5
 
 
 def allowed_tags(major: int, published: Iterable[str]) -> set[str]:
+    if major != SOURCE_MAJOR:
+        raise SystemExit('Official major changed: review the first release number for this series.')
     versions = (tuple(map(int, tag.split('.'))) for tag in published if TAG.fullmatch(tag))
     previous = max(versions, default=None)
     if previous is None:
-        return {'5.4.0'} if major == 5 else set()
+        return {FIRST_RELEASE}
     old_major, feature, patch = previous
-    if old_major != major:
-        raise SystemExit('Official major changed: review the first release number for this series.')
-    return {f'{major}.{feature}.{patch + 1}', f'{major}.{feature + 1}.0'}
+    if old_major != int(FIRST_RELEASE.split('.')[0]):
+        raise SystemExit('Unexpected fork release series.')
+    return {f'{old_major}.{feature}.{patch + 1}', f'{old_major}.{feature + 1}.0'}
 
 
 if __name__ == '__main__':

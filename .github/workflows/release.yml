@@ -21,11 +21,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Check release sequence
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 .github/check_release.py 4.5.0 </dev/null
+            exit 0
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             | python3 .github/check_release.py "$GITHUB_REF_NAME"
@@ -111,4 +114,5 @@ jobs:
           current=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
           test "$current" = "$GITHUB_SHA"
           gh release create --verify-tag --generate-notes --title "qBittorrent-China $GITHUB_REF_NAME" \
+            --notes "非官方分支。$GITHUB_REF_NAME 是 qBittorrent-China 独立发行号；客户端基于增强版 5.x，不对应官方同名版本。" \
             -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
