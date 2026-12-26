@@ -57,7 +57,7 @@ def http_heartbeat(lease: Lease, *, host: str = '127.0.0.1', port: int = 80,
 
 
 class LeaseMaintainer(MappingMaintainer):
-    """One IPv4 endpoint per generation. Call step every ten seconds or use run.
+    """One probe round per generation, optionally across two distinct IPv4 hosts.
 
     healthy must confirm the *same* route, forward and inbound lease, not merely
     a live outbound connection. peer_active must report new traffic on this
@@ -69,9 +69,16 @@ class LeaseMaintainer(MappingMaintainer):
                  bind_ip: str, source_port: int, listen_port: int,
                  verifier: Callable[[ConsistencyResult, object], EntryVerification | None],
                  healthy: Callable[[Lease], bool], peer_active: Callable[[Lease], bool],
-                 heartbeat: Callable[[Lease], bool]):
+                 heartbeat: Callable[[Lease], bool], second_server: str | tuple[str, int] | None = None):
         host, port = parse_server_endpoint(server)
-        ipaddress.IPv4Address(host)  # one numeric STUN destination, no DNS fan-out
+        servers = [(str(ipaddress.IPv4Address(host)), port)]
+        if second_server is not None:
+            other, other_port = parse_server_endpoint(second_server)
+            other = str(ipaddress.IPv4Address(other))
+            if other == servers[0][0]:
+                raise ValueError('two distinct STUN IPv4 addresses required')
+            servers.append((other, other_port))
+        expected = frozenset(servers)
         if ipaddress.IPv4Address(bind_ip).is_unspecified:
             raise ValueError('bind an explicit local IPv4 address')
         if any(type(p) is not int or not 1 <= p <= 65535 for p in (source_port, listen_port)):
@@ -87,9 +94,11 @@ class LeaseMaintainer(MappingMaintainer):
 
         def verify(result):
             candidate = result.candidate
-            if (len(result.results) != 1 or not result.results[0].ok
-                    or result.results[0].local_ip != bind_ip
-                    or result.results[0].local_port != source_port
+            if (candidate is None or len(result.results) != len(expected)
+                    or {(r.server_host, r.server_port) for r in result.results} != expected
+                    or any(not r.ok or (r.local_ip, r.local_port) != (bind_ip, source_port)
+                           or (r.mapped_ip, r.mapped_port) != (candidate.ip, candidate.port)
+                           for r in result.results)
                     or not isinstance(ipaddress.ip_address(candidate.ip), ipaddress.IPv4Address)):
                 return None
             lease = Lease(bind_ip, source_port, listen_port, candidate.ip, candidate.port)
@@ -105,10 +114,10 @@ class LeaseMaintainer(MappingMaintainer):
                 return None
             return proof
 
-        super().__init__(manager, [(host, port)], verifier=verify,
+        super().__init__(manager, servers, verifier=verify,
                          expected_listen_port=listen_port, interval=10,
                          probe_kwargs=dict(bind_ip=bind_ip, source_port=source_port,
-                                           require_remote_close=True, min_success=1))
+                                           require_remote_close=True, min_success=len(expected), require_all=True))
 
     def _settings(self):
         prefs = self.manager.client.get_preferences()

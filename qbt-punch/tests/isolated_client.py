@@ -172,7 +172,8 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
 
     manager = PunchManager(client, state_path=str(root / 'renewal.json'))
     with Forwarder(inner.endpoint) as first, Forwarder(inner.endpoint) as second, \
-            StunServer(mapping=mapping) as stun, HTTPServer(('127.0.0.1', 0), Heartbeat) as http:
+            StunServer('127.0.0.2', mapping=mapping) as stun, StunServer('127.0.0.3', mapping=mapping) as other, \
+            HTTPServer(('127.0.0.1', 0), Heartbeat) as http:
         source = free_port()
         expected = ('127.0.0.1', source)
         entries = (first, second)
@@ -182,6 +183,7 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
         worker.start()
         try:
             with LeaseMaintainer(manager, stun.server_address, bind_ip=expected[0], source_port=source,
+                                 second_server=other.server_address,
                                  listen_port=listener, verifier=verify, healthy=healthy, peer_active=peer_active,
                                  heartbeat=lambda lease: http_heartbeat(lease, port=http.server_port)) as loop:
                 require(loop.step().action == 'applied', 'initial lease failed')
@@ -218,8 +220,8 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
                     require(loop.step().code == 'kept_alive', 'idle refresh failed')
                     require(len(beats) == offset // 10 and abs(beats[-1] - started - offset) < 2,
                             'missing or mistimed same-source heartbeat')
-                require(stun.connection_count == 1, 'lease unexpectedly re-probed')
-                print('three same-source heartbeats, one STUN; stopping refresh', flush=True)
+                require(stun.connection_count == other.connection_count == 1, 'lease unexpectedly re-probed')
+                print('three same-source heartbeats, one dual STUN round; stopping refresh', flush=True)
                 wait(17)
                 before = len(first.connections)
                 require(loop.step().action == 'restored', 'expired entry not withdrawn')
@@ -231,7 +233,8 @@ def verify_idle_renewal(root, client, inner, baseline, check, query, listener,
                 require(len(proofs) == 2 and proofs[0] is not proofs[1], 'proof reused')
                 check('idle-reverified', second.public_port)
                 require(not candidate_reachable(first.endpoint, baseline), 'old entry revived')
-                require(stun.connection_count == 2, 'unexpected probe count')
+                require(stun.connection_count == other.connection_count == 2, 'unexpected probe count')
+                print('replacement verified: two rounds from one source, two probes per server', flush=True)
             check('idle-cleanup', listener)
         finally:
             http.shutdown()

@@ -28,10 +28,44 @@ class LeaseTests(ManagerCase):
         return evaluate_consistency([ProbeResult('127.0.0.1', 3478, True, '203.0.113.50',
                                                  port, '127.0.0.1', local)], min_success=1)
 
-    def build(self, manager, server=('127.0.0.1', 3478), source=51000):
+    def build(self, manager, server=('127.0.0.1', 3478), source=51000, second=None):
         return LeaseMaintainer(manager, server, bind_ip='127.0.0.1', source_port=source,
                                listen_port=6881, verifier=self.verifier, healthy=self.health,
-                               peer_active=self.activity, heartbeat=self.beat)
+                               peer_active=self.activity, heartbeat=self.beat, second_server=second)
+
+    def test_two_ports_on_one_ip_are_not_two_hosts(self):
+        with self.assertRaises(ValueError):
+            self.build(self.m, second=('127.0.0.1', 3479))
+        self.probe.assert_not_called()
+
+    def test_two_hosts_same_source_and_no_repeat(self):
+        endpoint = ('203.0.113.50', 45000)
+        with StunServer(mapping=endpoint) as a, StunServer('127.0.0.2', mapping=endpoint) as b:
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                source = sock.getsockname()[1]
+            self.loop = self.build(self.manager(), a.server_address, source, b.server_address)
+            self.applied()
+            self.assertEqual(self.loop.step().code, 'kept_alive')
+            for server in (a, b):
+                self.assertEqual([c.peer for c in server.state.connections], [('127.0.0.1', source)])
+            self.verifier.assert_called_once()
+
+    def test_two_hosts_require_both_and_independent_proof(self):
+        first = self.result().results[0]
+        other = replace(first, server_host='127.0.0.2')
+        self.loop = self.build(self.m, second=('127.0.0.2', 3478))
+        self.verifier.side_effect = None
+        self.verifier.return_value = None
+        for sample in (first, replace(other, local_port=51001), replace(other, mapped_port=45001),
+                       replace(other, ok=False, error='timeout')):
+            self.probe.return_value = evaluate_consistency([first, sample], min_success=1)
+            self.loop.step()
+            self.verifier.assert_not_called()
+        self.probe.return_value = evaluate_consistency([first, other])
+        self.assertEqual(self.loop.step().action, 'refused')
+        self.verifier.assert_called_once()
+        self.assertFalse(self.qbt.preference_writes)
 
     def applied(self):
         out = self.loop.step()
