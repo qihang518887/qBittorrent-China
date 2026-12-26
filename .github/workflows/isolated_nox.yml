@@ -7,6 +7,10 @@ on:
         description: Successful main Release trial run ID
         required: true
         type: string
+      native_suite:
+        description: Also test native verification, expiry and user edits
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -33,6 +37,8 @@ jobs:
             .conclusion == "success" and .head_sha'
           gh run download "$RUN_ID" -n release-linux-x64 -D "$RUNNER_TEMP/package"
       - name: Exercise the extracted package without external interfaces
+        env:
+          NATIVE_SUITE: ${{ inputs.native_suite }}
         run: |
           cd qbt-punch
           sudo unshare --net -- bash -eu -c '
@@ -46,6 +52,11 @@ jobs:
                 export LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib"
                 binary="$PWD/squashfs-root/usr/bin/qbittorrent-nox"
                 cd "$project"
-                exec python3 -B -m tests.isolated_client "$binary" "$2"
-              '\'' bash "$3" "$4"
-          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)"
+                python3 -B -m tests.isolated_client "$binary" "$2"
+                if [[ "$3" == true ]]; then
+                  for mode in --native --wrong-ticket --user-edit --expiry; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+              '\'' bash "$3" "$4" "$5"
+          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)" "$NATIVE_SUITE"

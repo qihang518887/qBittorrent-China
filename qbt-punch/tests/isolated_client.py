@@ -96,7 +96,7 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
-def exercise(root, process, tracker, forward, verifier=None):
+def exercise(root, process, tracker, forward, verifier=None, mode=None):
     origin = 'http://127.0.0.1:18081'
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -165,11 +165,33 @@ def exercise(root, process, tracker, forward, verifier=None):
             ticket = stream.readline(128)
             nonce, port = ticket.split()
             require(len(nonce) == 32 and int(port) == forward.public_port, 'wrong candidate ticket')
+            if mode == '--wrong-ticket':
+                channel.sendall(bytes([ticket[0] ^ 1]) + ticket[1:])
+                require(stream.read(1) == b'', 'wrong verification ticket accepted')
+                check('wrong-ticket-rejected', 18080)
+                require(prefs()['announce_port'] == 0, 'invalid ticket changed preferences')
+                return
             require(candidate_reachable(('127.0.0.1', int(port)), baseline), 'candidate unreachable')
             channel.sendall(ticket)
             require(stream.readline(64) == b'applied\n', 'native verification rejected')
+            applied_at = time.monotonic()
             active = check('native', forward.public_port)
             require(prefs()['announce_port'] == 0, 'persistent override not permitted')
+            if mode == '--user-edit':
+                with Forwarder(('127.0.0.1', 18080)) as manual:
+                    configure(announce_port=manual.public_port)
+                    require(stream.read(1) == b'', 'user edit failed to terminate verification')
+                    check('user-edit-preserved', manual.public_port)
+                    require(prefs()['announce_port'] == manual.public_port, 'user port overwritten')
+                return
+            if mode == '--expiry':
+                channel.settimeout(35)
+                require(stream.read(1) == b'', 'verification lease did not expire')
+                elapsed = time.monotonic() - applied_at
+                require(28 <= elapsed <= 35, f'unexpected verification lifetime {elapsed:.2f}s')
+                check('expiry-restored', 18080)
+                require(prefs()['announce_port'] == 0, 'expiry changed preferences')
+                return
             forward.block()
             stale, = query(active)
             require(not bt_handshake_connect(stale, active, b'-CI0002-abcdefghijkl').ok, 'entry still live')
@@ -193,7 +215,10 @@ def main():
         config.parent.mkdir(parents=True)
         config.write_text('[Preferences]\nWebUI\\Address=127.0.0.1\nWebUI\\LocalHostAuth=false\n')
         env = {'HOME': temp, 'PATH': '/usr/bin:/bin', 'LD_LIBRARY_PATH': os.getenv('LD_LIBRARY_PATH', '')}
-        native = sys.argv[3:] == ['--native']
+        require(len(sys.argv) in (3, 4), 'unexpected arguments')
+        mode = sys.argv[3] if len(sys.argv) == 4 else None
+        require(mode in (None, '--native', '--wrong-ticket', '--user-edit', '--expiry'), 'unknown test mode')
+        native = mode is not None
         if native:
             verifier.bind(('127.0.0.1', 0))
             verifier.listen(1)
@@ -206,9 +231,13 @@ def main():
         with subprocess.Popen(args, cwd=temp, env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
-                exercise(root, process, tracker, forward, verifier if native else None)
+                exercise(root, process, tracker, forward, verifier if native else None, mode)
                 if native:
                     require(stun.connection_count == 1, 'expected one native probe')
+                    probe, = stun.state.connections
+                    require(probe.answered and probe.peer == ('127.0.0.1', int(env['QBT_CHINA_TEST_SOURCE_PORT'])),
+                            'native STUN did not use the designated source')
+                    print(mode, 'one native probe from the designated source confirmed', flush=True)
             finally:
                 process.terminate()
                 try:
