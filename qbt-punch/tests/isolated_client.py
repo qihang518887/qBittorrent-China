@@ -372,6 +372,51 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 require(client.connect_ex(('::1', port)) == errno.ECONNREFUSED, 'stale IPv6 listener')
         print('IPv6 direct', port, 'handshake OK' if active else 'withdrawn', flush=True)
 
+    if mode in ('--punch', '--punch-conflict'):
+        sink, targets = idle
+        require(not prefs()['tcp_punch_targets'] and not prefs()['tcp_punch_port'], 'punch enabled by default')
+        for invalid in (123, '::1:3478', targets.replace('127.0.0.3', '127.0.0.2')):
+            api('app/setPreferences', json=json.dumps({'tcp_punch_targets': invalid}))
+            require(not prefs()['tcp_punch_targets'], 'invalid targets accepted')
+        configure(tcp_punch_targets=targets)
+        if mode == '--punch-conflict':
+            require(not select.select([sink], [], [], 7)[0], 'conflict triggered heartbeat')
+            require(not prefs()['tcp_punch_port'], 'conflicting STUN answers activated')
+            check_existing(18080)
+            return
+        wait_for(lambda: prefs()['tcp_punch_port'] == forward.public_port, 'consistent STUN not applied')
+        applied = time.monotonic()
+        check_existing(forward.public_port)
+        check_ipv6(forward.public_port, True)
+        sink.settimeout(7)
+        for tick in (1, 2, 3):
+            conn, peer = sink.accept()
+            with conn:
+                elapsed = time.monotonic() - applied
+                require(abs(elapsed - 5 * tick) < 1.5, 'unexpected heartbeat interval')
+                require(peer == ('127.0.0.1', 18080), 'punch source changed')
+                conn.settimeout(2)
+                with conn.makefile('rb') as request:
+                    require(request.readline(128) == b'HEAD / HTTP/1.1\r\n', 'wrong heartbeat method')
+                    require(request.readline(128).startswith(b'Host: 127.0.0.1:'), 'wrong host')
+                    require(request.readline(128) == b'Connection: close\r\n' and request.readline(128) == b'\r\n', 'bad headers')
+                status = b'503 Unavailable' if tick == 3 else b'204 No Content'
+                conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\n\r\n')
+                print('punch heartbeat', tick, peer, round(elapsed, 2), status, flush=True)
+            if tick == 1:
+                check_existing(forward.public_port)
+        wait_for(lambda: not prefs()['tcp_punch_port'], 'failed keepalive did not restore')
+        check_existing(18080)
+        check_ipv6(forward.public_port, False)
+        configure(tcp_punch_targets='')
+        configure(tcp_punch_targets=targets)
+        wait_for(lambda: prefs()['tcp_punch_port'] == replacement.public_port, 'replacement not advertised')
+        check_existing(replacement.public_port)
+        configure(tcp_punch_targets='')
+        check_existing(18080)
+        require(not prefs()['tcp_punch_port'] and not prefs()['announce_port'], 'stale port')
+        require(not select.select([sink], [], [], 6)[0], 'heartbeat after disable')
+        return
     if mode in ('--conflict', '--silent', '--wrong-client'):
         # Wait through the first 10 s tick and the second request's 3 s deadline.
         require(not select.select([verifier], [], [], 16)[0], 'unconfirmed mapping reached verifier')
@@ -552,7 +597,8 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    dual_only = ('--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
+    punch = mode in ('--punch', '--punch-conflict')
+    dual_only = ('--punch', '--punch-conflict', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
                  '--partial-ticket', '--duplicate-ticket')
     require(not dual or mode in ('--reprobe', '--restricted', *dual_only), 'unknown dual mode')
     require(dual or mode not in dual_only, 'second target required')
@@ -563,7 +609,7 @@ def main():
             (gateway('127.0.0.4' if mode == '--wrong-client' else '127.0.0.1') if dual else nullcontext()) as igd, \
             StunServer('127.0.0.2' if dual else '127.0.0.1',
                        mapping=lambda peer, index: (forward if index == 0 else replacement).endpoint) as stun, \
-            (StunServer('127.0.0.3', mapping=replacement.endpoint if mode == '--conflict' else stun.mapping,
+            (StunServer('127.0.0.3', mapping=replacement.endpoint if mode in ('--conflict', '--punch-conflict') else stun.mapping,
                         behaviour=Behaviour.SILENT if mode == '--silent' else Behaviour.ECHO)
              if dual else nullcontext()) as second:
         root = Path(temp)
@@ -589,7 +635,12 @@ def main():
             sink.bind(('127.0.0.1', 0))
             sink.listen(2)
             env['QBT_CHINA_TEST_IDLE_PORT'] = str(sink.getsockname()[1])
-        native = mode not in (None, '--renewal', '--observe')
+        if punch:
+            sink.bind(('127.0.0.1', 0))
+            sink.listen(2)
+            idle = (sink, f'127.0.0.2:{stun.server_address[1]} 127.0.0.3:{second.server_address[1]} 127.0.0.1:{sink.getsockname()[1]}')
+            del env['QBT_CHINA_TEST_SECOND_STUN_PORT']
+        native = not punch and mode not in (None, '--renewal', '--observe')
         if native:
             verifier.bind(('127.0.0.1', 0))
             verifier.listen(1)
@@ -604,7 +655,13 @@ def main():
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
             try:
                 exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement,
-                         check_reannounce=dual and mode == '--reprobe', igd=igd)
+                         check_reannounce=dual and (mode == '--reprobe' or punch), igd=igd)
+                if punch:
+                    expected = 2 if mode == '--punch' else 1
+                    require(stun.connection_count == second.connection_count == igd.valid == expected, 'wrong probe count')
+                    for server in (stun, second):
+                        require(all(c.peer == ('127.0.0.1', 18080) and c.answered for c in server.state.connections), 'wrong source')
+                    print(option, expected, 'rounds without verification tickets OK', flush=True)
                 if mode == '--observe':
                     require(stun.connection_count == 0, 'passive observation triggered probes')
                 if native:

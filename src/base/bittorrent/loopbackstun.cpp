@@ -56,9 +56,16 @@ LoopbackStun::~LoopbackStun()
 
 bool LoopbackStun::bindSource(QTcpSocket &socket, const quint16 port)
 {
+    return bindSource(socket, QHostAddress::LocalHost, port, qgetenv("QBT_CHINA_REUSE_TCP_PORT") == QByteArray::number(port));
+}
+
+bool LoopbackStun::bindSource(QTcpSocket &socket, const QHostAddress &address, const quint16 port, const bool shared)
+{
+    if (!port || !address.toIPv4Address())
+        return false;
 #ifdef Q_OS_LINUX
     // Qt's ReuseAddressHint only sets SO_REUSEADDR on Linux. Both sides need SO_REUSEPORT before bind.
-    if (port && (qgetenv("QBT_CHINA_REUSE_TCP_PORT") == QByteArray::number(port)))
+    if (shared)
     {
         const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, IPPROTO_TCP);
         if (fd < 0)
@@ -66,7 +73,7 @@ bool LoopbackStun::bindSource(QTcpSocket &socket, const quint16 port)
         const int enable = 1;
         sockaddr_in local {};
         local.sin_family = AF_INET;
-        local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        local.sin_addr.s_addr = htonl(address.toIPv4Address());
         local.sin_port = htons(port);
         if ((::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable)) != 0)
             || (::setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &enable, sizeof(enable)) != 0)
@@ -78,16 +85,27 @@ bool LoopbackStun::bindSource(QTcpSocket &socket, const quint16 port)
         }
         return true;
     }
+#else
+    Q_UNUSED(shared)
 #endif
-    return socket.bind(QHostAddress::LocalHost, port, QAbstractSocket::ReuseAddressHint);
+    return socket.bind(address, port, QAbstractSocket::ReuseAddressHint);
 }
 
 void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, const int timeoutMs, const Target target)
 {
+    const QHostAddress destination((target == Target::First) ? 0x7f000002U
+        : (target == Target::Second) ? 0x7f000003U : 0x7f000001U);
+    startBound(QHostAddress::LocalHost, sourcePort, destination, serverPort, timeoutMs,
+        qgetenv("QBT_CHINA_REUSE_TCP_PORT") == QByteArray::number(sourcePort));
+}
+
+void LoopbackStun::startBound(const QHostAddress &source, const quint16 sourcePort, const QHostAddress &destination,
+    const quint16 serverPort, const int timeoutMs, const bool shared)
+{
     if (!m_callback || !m_request.isEmpty())
         return;
 
-    if (!sourcePort || !serverPort || (sourcePort == serverPort) || (timeoutMs <= 0) || !m_guard())
+    if (!sourcePort || !serverPort || ((source == destination) && (sourcePort == serverPort)) || (timeoutMs <= 0) || !m_guard())
     {
         finish({});
         return;
@@ -99,14 +117,12 @@ void LoopbackStun::start(const quint16 sourcePort, const quint16 serverPort, con
 
     m_socket.setProxy(QNetworkProxy::NoProxy);
     m_socket.setReadBufferSize(65553);
-    if (!bindSource(m_socket, sourcePort))
+    if (!bindSource(m_socket, source, sourcePort, shared))
     {
         finish({});
         return;
     }
     m_timeout.start(timeoutMs);
-    const QHostAddress destination((target == Target::First) ? 0x7f000002U
-        : (target == Target::Second) ? 0x7f000003U : 0x7f000001U);
     m_socket.connectToHost(destination, serverPort);
 }
 

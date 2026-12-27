@@ -110,12 +110,12 @@ jobs:
           DESTDIR="qbittorrent" cmake --install build
 
       - name: Verify actual nox announce and inbound TCP in loopback-only namespace
-        timeout-minutes: 9
+        timeout-minutes: 11
         run: |
           binary="$PWD/build/qbittorrent-nox"
           host_net=$(stat -Lc %i /proc/self/ns/net)
           cd qbt-punch
-          for mode in --observe --native --native-idle --reprobe --replay --user-edit \
+          for mode in --dual-punch --dual-punch-conflict --observe --native --native-idle --reprobe --replay --user-edit \
               --dual-reprobe --dual-conflict --dual-silent --dual-restricted --dual-wrong-client --dual-gateway-loss \
               --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket; do
             sudo unshare --net -- bash -eu -c '

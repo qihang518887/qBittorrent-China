@@ -103,6 +103,8 @@
 #include "bandwidthscheduler.h"
 #include "bencoderesumedatastorage.h"
 #include "companionlistener.h"
+#include "gatewaymapping.h"
+#include "tcppunch.h"
 #include "customstorage.h"
 #include "dbresumedatastorage.h"
 #include "downloadpriority.h"
@@ -544,6 +546,7 @@ SessionImpl::SessionImpl(QObject *parent)
     , m_announceIP(BITTORRENT_SESSION_KEY(u"AnnounceIP"_s))
     , m_announcePort(BITTORRENT_SESSION_KEY(u"AnnouncePort"_s), 0)
     , m_observedIPv4(BITTORRENT_SESSION_KEY(u"ObservedIPv4"_s))
+    , m_tcpPunchTargets(BITTORRENT_SESSION_KEY(u"TcpPunchTargets"_s))
     , m_maxConcurrentHTTPAnnounces(BITTORRENT_SESSION_KEY(u"MaxConcurrentHTTPAnnounces"_s), 50)
     , m_isReannounceWhenAddressChangedEnabled(BITTORRENT_SESSION_KEY(u"ReannounceWhenAddressChanged"_s), false)
     , m_stopTrackerTimeout(BITTORRENT_SESSION_KEY(u"StopTrackerTimeout"_s), 2)
@@ -786,6 +789,88 @@ SessionImpl::SessionImpl(QObject *parent)
     configureInboundObservation();
 }
 
+QString SessionImpl::tcpPunchTargets() const
+{
+    return m_tcpPunchTargets;
+}
+
+void SessionImpl::setTcpPunchTargets(const QString &targets)
+{
+    const QString value = targets.simplified();
+    if ((value == tcpPunchTargets()) || (!value.isEmpty() && !TcpPunch::parse(value)[0].port))
+        return;
+    stopTcpPunch();
+    m_tcpPunchTargets = value;
+    if (value.isEmpty())
+        return;
+    const auto testGateway = qEnvironmentVariable("QBT_CHINA_TEST_IGD_PORT").toUShort();
+    if (testGateway && TcpPunch::parse(value)[0].ip.isLoopback())
+    {
+        const int localPort = port();
+        GatewayMapping::queryLoopback(this, testGateway, localPort, [this, value, localPort](bool ok)
+        {
+            if (ok && (tcpPunchTargets() == value))
+                startTcpPunch(u"127.0.0.1"_s, localPort);
+        });
+    }
+    else
+        LogMsg(u"[qbt-punch] 已保存目标。请启用 UPnP 并重启客户端以复用监听端口。"_s, Log::INFO);
+}
+
+void SessionImpl::startTcpPunch(const QString &address, const int externalPort)
+{
+#if LIBTORRENT_VERSION_NUM >= 20011
+    const auto targets = TcpPunch::parse(tcpPunchTargets());
+    const QHostAddress ip {address};
+    if (m_tcpPunch || !targets[0].port || !ip.toIPv4Address() || (externalPort != port()) || !externalPort
+        || (targets[0].ip.isLoopback() != ip.isLoopback()) || qEnvironmentVariableIsSet("QBT_CHINA_OBSERVE_IPV4"))
+        return;
+    m_tcpPunchAddress = address;
+    m_tcpPunch = new TcpPunch(this, targets, {ip, static_cast<quint16>(externalPort)}, [this, ip, externalPort]
+    {
+        if ((!ip.isLoopback() && !m_isPortMappingEnabled) || (port() != externalPort) || isAnonymousModeEnabled()
+            || announcePort() || !announceIP().isEmpty() || (Net::ProxyConfigurationManager::instance()->proxyConfiguration().type != Net::ProxyType::None))
+            return false;
+#if defined(QBT_USES_LIBTORRENT2) && TORRENT_USE_I2P
+        if (isI2PEnabled())
+            return false;
+#endif
+        const auto ips = getListeningIPs();
+        return (ips.contains(ip.toString()) || ips.contains(u"0.0.0.0"_s)) && QNetworkInterface::allAddresses().contains(ip);
+    }, [this](int p) { applyTcpPunchPort(p); });
+#else
+    Q_UNUSED(address)
+    Q_UNUSED(externalPort)
+#endif
+}
+
+void SessionImpl::applyTcpPunchPort(const int temporaryPort)
+{
+#if LIBTORRENT_VERSION_NUM >= 20011
+    if (temporaryPort == m_tcpPunchPort)
+        return;
+    m_tcpPunchPort = temporaryPort;
+    lt::settings_pack delta;
+    delta.set_int(lt::settings_pack::announce_port, temporaryPort ? temporaryPort : announcePort());
+    m_listenInterfaceConfigured = false;
+    applyNetworkInterfacesSettings(delta);
+    m_nativeSession->apply_settings(std::move(delta));
+    reannounceToAllTrackers();
+    LogMsg(temporaryPort ? u"[qbt-punch] 临时汇报 TCP 端口 %1"_s.arg(temporaryPort) : u"[qbt-punch] 已恢复原汇报"_s, Log::INFO);
+#else
+    Q_UNUSED(temporaryPort)
+#endif
+}
+
+void SessionImpl::stopTcpPunch()
+{
+    delete m_tcpPunch;
+    m_tcpPunch = nullptr;
+    m_tcpPunchMapping = -1;
+    m_tcpPunchAddress.clear();
+    applyTcpPunchPort(0);
+}
+
 QString SessionImpl::observedIPv4() const
 {
     return m_observedIPv4;
@@ -854,6 +939,7 @@ void SessionImpl::configureInboundObservation()
 
 SessionImpl::~SessionImpl()
 {
+    delete m_tcpPunch;
     delete m_mappedPeerObserver;
     m_nativeSession->pause();
 
@@ -1523,6 +1609,8 @@ void SessionImpl::applyBandwidthLimits()
 
 void SessionImpl::configure()
 {
+    if (m_tcpPunch)
+        m_tcpPunch->check();
     const bool isListenInterfaceChanged = !m_listenInterfaceConfigured;
 
     m_nativeSession->apply_settings(loadLTSettings());
@@ -1897,6 +1985,11 @@ void SessionImpl::endStartup(ResumeSessionContext *context)
 
 void SessionImpl::initializeNativeSession()
 {
+#ifdef Q_OS_LINUX
+    // Existing listener patch reads this before bind. Only opt in at startup, never mutate it during probes.
+    if (TcpPunch::parse(tcpPunchTargets())[0].port && (port() > 0))
+        qputenv("QBT_CHINA_REUSE_TCP_PORT", QByteArray::number(port()));
+#endif
     lt::settings_pack pack = loadLTSettings();
 
     const std::string peerId = lt::generate_fingerprint(PEER_ID, QBT_VERSION_MAJOR, QBT_VERSION_MINOR, QBT_VERSION_BUGFIX, QBT_VERSION_BUILD);
@@ -2303,7 +2396,7 @@ lt::settings_pack SessionImpl::loadLTSettings() const
     settingsPack.set_str(lt::settings_pack::announce_ip, announceIP().toStdString());
 #if LIBTORRENT_VERSION_NUM >= 20011
     // Port to announce to trackers
-    settingsPack.set_int(lt::settings_pack::announce_port, announcePort());
+    settingsPack.set_int(lt::settings_pack::announce_port, m_tcpPunchPort ? m_tcpPunchPort : announcePort());
 #endif
     // Max concurrent HTTP announces
     settingsPack.set_int(lt::settings_pack::max_concurrent_http_announces, maxConcurrentHTTPAnnounces());
@@ -2430,6 +2523,12 @@ void SessionImpl::applyNetworkInterfacesSettings(lt::settings_pack &settingsPack
 
             for (const QString &portString : asConst(portStrings))
                 endpoints << ((isIPv6 ? (u'[' + ip + u']') : ip) + portString);
+
+            if (isIPv6 && m_tcpPunchPort && (m_tcpPunchPort != port()))
+            {
+                const QString host = (m_tcpPunchAddress == u"127.0.0.1") ? u"::1"_s : ip;
+                endpoints << u"[%1]:%2"_s.arg(host).arg(m_tcpPunchPort);
+            }
 
             if ((ip != u"0.0.0.0") && (ip != u"::"))
                 outgoingInterfaces << ip;
@@ -3346,6 +3445,7 @@ void SessionImpl::disablePortMapping()
 
         m_mappedPorts.clear();
         m_isPortMappingEnabled = false;
+        stopTcpPunch();
 
         LogMsg(tr("UPnP/NAT-PMP support: OFF"), Log::INFO);
     });
@@ -3752,6 +3852,8 @@ QStringList SessionImpl::getListeningIPs() const
 // the BitTorrent session will listen to
 void SessionImpl::configureListeningInterface()
 {
+    if (m_tcpPunch)
+        stopTcpPunch();
     m_listenInterfaceConfigured = false;
     configureDeferred();
 }
@@ -6620,6 +6722,9 @@ void SessionImpl::handleFileErrorAlert(const lt::file_error_alert *alert)
 void SessionImpl::handlePortmapWarningAlert(const lt::portmap_error_alert *alert)
 {
 #ifdef QBT_USES_LIBTORRENT2
+    if (m_tcpPunch && (alert->map_transport == lt::portmap_transport::upnp)
+        && (toString(alert->local_address) == m_tcpPunchAddress) && (static_cast<int>(alert->mapping) == m_tcpPunchMapping))
+        stopTcpPunch();
     LogMsg(tr("Port forwarding failed. Protocol: %1. Local address: \"%2\". Message: \"%3\"")
         .arg(toString(alert->map_transport), toString(alert->local_address), QString::fromStdString(alert->message()))
         , Log::WARNING);
@@ -6633,6 +6738,22 @@ void SessionImpl::handlePortmapWarningAlert(const lt::portmap_error_alert *alert
 void SessionImpl::handlePortmapAlert(const lt::portmap_alert *alert)
 {
 #ifdef QBT_USES_LIBTORRENT2
+#if LIBTORRENT_VERSION_NUM >= 20011
+    if (m_isPortMappingEnabled && (alert->map_transport == lt::portmap_transport::upnp)
+        && (alert->map_protocol == lt::portmap_protocol::tcp) && alert->local_address.is_v4() && !tcpPunchTargets().isEmpty())
+    {
+        const auto address = toString(alert->local_address);
+        if (m_tcpPunch && (address == m_tcpPunchAddress) && (static_cast<int>(alert->mapping) == m_tcpPunchMapping)
+            && (alert->external_port != port()))
+            stopTcpPunch();
+        if (!m_tcpPunch && (alert->external_port == port()))
+        {
+            startTcpPunch(address, alert->external_port);
+            if (m_tcpPunch)
+                m_tcpPunchMapping = static_cast<int>(alert->mapping);
+        }
+    }
+#endif
     LogMsg(tr("Port forwarding succeeded. Protocol: %1. Local address: \"%2\". External port: %3. Message: \"%4\"")
         .arg(toString(alert->map_transport), toString(alert->local_address), QString::number(alert->external_port)
             , QString::fromStdString(alert->message())), Log::INFO);

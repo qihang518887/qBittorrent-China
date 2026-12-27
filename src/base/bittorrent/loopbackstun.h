@@ -11,7 +11,7 @@
 
 namespace BitTorrent
 {
-    // Single use. No DNS, no proxy fallback, no externally routable destination.
+    // Single use. The Target overload is restricted to the loopback fixtures.
     class LoopbackStun final : public QObject
     {
     public:
@@ -22,6 +22,9 @@ namespace BitTorrent
         LoopbackStun(QObject *parent, Guard guard, Callback callback);
         ~LoopbackStun() override;
         static bool bindSource(QTcpSocket &socket, quint16 port);
+        static bool bindSource(QTcpSocket &socket, const QHostAddress &address, quint16 port, bool shared);
+        void startBound(const QHostAddress &source, quint16 sourcePort, const QHostAddress &destination,
+            quint16 serverPort, int timeoutMs, bool shared);
         enum class Target { Local, First, Second };
         void start(quint16 sourcePort, quint16 serverPort, int timeoutMs = 3000, Target target = Target::Local);
 

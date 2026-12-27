@@ -87,6 +87,7 @@ private:
     QComboBox m_comboBoxInterface, m_comboBoxInterfaceAddress, m_comboBoxDiskIOReadMode, m_comboBoxDiskIOWriteMode, m_comboBoxUtpMixedMode, m_comboBoxChokingAlgorithm,
               m_comboBoxSeedChokingAlgorithm, m_comboBoxResumeDataStorage, m_comboBoxTorrentContentRemoveOption, m_comboBoxObservedIPv4;
     QLineEdit m_lineEditAppInstanceName, m_lineEditAnnounceIP, m_lineEditDHTBootstrapNodes, m_lineEditWebTorrentSTUNServer;
+    QLineEdit m_tcpPunchTargets;
     FileSystemPathLineEdit m_pythonExecutablePath;
 
 #ifndef QBT_USES_LIBTORRENT2
