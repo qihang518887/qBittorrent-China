@@ -1,0 +1,90 @@
+name: Verify isolated Linux package
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Main Release trial run ID (wait up to 40 minutes for success)
+        required: true
+        type: string
+      native_suite:
+        description: Also test native verification, expiry, user edits and anonymous mode
+        type: boolean
+        default: false
+      reprobe_suite:
+        description: Verify retry support before testing replay and privacy on a retry-capable package
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch only a successful main trial from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          trial="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          info=$(gh api "$trial")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .path == ".github/workflows/release.yml" and .event == "workflow_dispatch" and
+            .head_sha' <<< "$info"
+          sha=$(jq -r .head_sha <<< "$info")
+          for attempt in {1..40}; do
+            [[ $(jq -r .status <<< "$info") == completed ]] && break
+            echo "Waiting for trial $RUN_ID ($sha): $attempt/40"
+            sleep 60
+            info=$(gh api "$trial")
+          done
+          jq -e --arg sha "$sha" '
+            .head_sha == $sha and .status == "completed" and .conclusion == "success"' <<< "$info"
+          gh run download "$RUN_ID" -n release-linux-x64 -D "$RUNNER_TEMP/package"
+      - name: Exercise the extracted package without external interfaces
+        timeout-minutes: 9
+        env:
+          NATIVE_SUITE: ${{ inputs.native_suite }}
+          REPROBE_SUITE: ${{ inputs.reprobe_suite }}
+        run: |
+          cd qbt-punch
+          sudo unshare --net -- bash -eu -c '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true bash -eu -c '\''
+                project=$PWD
+                cd "$1"
+                chmod +x qbittorrent-nox-x86_64.AppImage
+                ./qbittorrent-nox-x86_64.AppImage --appimage-extract >/dev/null
+                export LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib"
+                binary="$PWD/squashfs-root/usr/bin/qbittorrent-nox"
+                cd "$project"
+                python3 -B -m tests.isolated_client "$binary" "$2"
+                if [[ "$4" == true ]]; then
+                  # This positive control must pass before a missing retry counts as privacy protection.
+                  for mode in --reprobe --replay --native-idle; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+                if [[ "$3" == true ]]; then
+                  for mode in --renewal --native --restricted --no-forward --inner-loss --wrong-ticket --expiry; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+                if [[ "$3" == true || "$4" == true ]]; then
+                  for mode in --user-edit --anonymous; do
+                    python3 -B -m tests.isolated_client "$binary" "$2" "$mode"
+                  done
+                fi
+              '\'' bash "$3" "$4" "$5" "$6"
+          ' bash "$(id -u)" "$(id -g)" "$RUNNER_TEMP/package" "$(stat -Lc %i /proc/self/ns/net)" "$NATIVE_SUITE" "$REPROBE_SUITE"

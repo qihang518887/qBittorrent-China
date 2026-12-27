@@ -2,6 +2,7 @@ name: linux_nogui
 
 on:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +30,11 @@ jobs:
           sudo apt install -y \
             build-essential cmake ninja-build \
             libssl-dev zlib1g-dev
+
+      - name: Check mapped peer activity classification
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -Isrc qbt-punch/tests/mappedpeeractivity.cpp -o "$RUNNER_TEMP/peer-test"
+          "$RUNNER_TEMP/peer-test"
 
       - name: Setup ccache
         uses: Chocobo1/setup-ccache-action@v1
@@ -68,6 +74,7 @@ jobs:
             https://github.com/arvidn/libtorrent.git \
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
+          git apply "${{ github.workspace }}/patches/libtorrent/linux-tcp-port-reuse.patch"
           CFLAGS="$CFLAGS ${{ env.harden_flags }}" \
           CXXFLAGS="$CXXFLAGS ${{ env.harden_flags }}" \
           cmake \
@@ -102,6 +109,15 @@ jobs:
           build/qbittorrent-nox -v
           DESTDIR="qbittorrent" cmake --install build
 
+      - name: Verify actual nox announce and inbound TCP in loopback-only namespace
+        timeout-minutes: 14
+        run: |
+          bash .github/isolated-nox.sh build/qbittorrent-nox \
+              --dual-punch-busy --dual-punch-switch \
+              --dual-punch --dual-punch-conflict --dual-punch-guards --observe --native --native-idle --reprobe --replay --user-edit \
+              --dual-reprobe --dual-conflict --dual-silent --dual-restricted --dual-wrong-client --dual-gateway-loss \
+              --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket
+
       - name: Prepare build artifacts
         run: |
           mkdir upload
@@ -125,6 +141,7 @@ jobs:
           cp .github/workflows/helper/appimage/org.qbittorrent.qBittorrent.desktop qbittorrent/usr/share/applications/org.qbittorrent.qBittorrent.desktop
           mkdir -p qbittorrent/usr/share/icons/hicolor/scalable/apps
           cp dist/unix/menuicons/scalable/apps/qbittorrent.svg qbittorrent/usr/share/icons/hicolor/scalable/apps/qbittorrent.svg
+          cp dist/unix/menuicons/192x192/apps/qbittorrent.png qbittorrent/qbittorrent.png
 
       - name: Package AppImage
         env:

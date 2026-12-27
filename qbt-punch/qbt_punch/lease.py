@@ -48,13 +48,16 @@ def http_heartbeat(lease: Lease, *, host: str = '127.0.0.1', port: int = 80,
             sock.settimeout(left)
             block = sock.recv(4096)
             if not block:
-                return response.startswith(b'HTTP/1.') and b'\r\n\r\n' in response
+                status = response.partition(b'\r\n')[0].split()
+                return (b'\r\n\r\n' in response and len(status) >= 2
+                        and status[0] in (b'HTTP/1.0', b'HTTP/1.1')
+                        and len(status[1]) == 3 and status[1].isdigit() and status[1][0] == ord('2'))
             response.extend(block)
         return False
 
 
 class LeaseMaintainer(MappingMaintainer):
-    """One IPv4 endpoint per generation. Call step every ten seconds or use run.
+    """One probe round per generation, optionally across two distinct IPv4 hosts.
 
     healthy must confirm the *same* route, forward and inbound lease, not merely
     a live outbound connection. peer_active must report new traffic on this
@@ -64,11 +67,18 @@ class LeaseMaintainer(MappingMaintainer):
 
     def __init__(self, manager: PunchManager, server: str | tuple[str, int], *,
                  bind_ip: str, source_port: int, listen_port: int,
-                 verifier: Callable[[ConsistencyResult], EntryVerification | None],
+                 verifier: Callable[[ConsistencyResult, object], EntryVerification | None],
                  healthy: Callable[[Lease], bool], peer_active: Callable[[Lease], bool],
-                 heartbeat: Callable[[Lease], bool]):
+                 heartbeat: Callable[[Lease], bool], second_server: str | tuple[str, int] | None = None):
         host, port = parse_server_endpoint(server)
-        ipaddress.IPv4Address(host)  # one numeric STUN destination, no DNS fan-out
+        servers = [(str(ipaddress.IPv4Address(host)), port)]
+        if second_server is not None:
+            other, other_port = parse_server_endpoint(second_server)
+            other = str(ipaddress.IPv4Address(other))
+            if other == servers[0][0]:
+                raise ValueError('two distinct STUN IPv4 addresses required')
+            servers.append((other, other_port))
+        expected = frozenset(servers)
         if ipaddress.IPv4Address(bind_ip).is_unspecified:
             raise ValueError('bind an explicit local IPv4 address')
         if any(type(p) is not int or not 1 <= p <= 65535 for p in (source_port, listen_port)):
@@ -84,15 +94,19 @@ class LeaseMaintainer(MappingMaintainer):
 
         def verify(result):
             candidate = result.candidate
-            if (len(result.results) != 1 or not result.results[0].ok
-                    or result.results[0].local_ip != bind_ip
-                    or result.results[0].local_port != source_port
+            if (candidate is None or len(result.results) != len(expected)
+                    or {(r.server_host, r.server_port) for r in result.results} != expected
+                    or any(not r.ok or (r.local_ip, r.local_port) != (bind_ip, source_port)
+                           or (r.mapped_ip, r.mapped_port) != (candidate.ip, candidate.port)
+                           for r in result.results)
                     or not isinstance(ipaddress.ip_address(candidate.ip), ipaddress.IPv4Address)):
                 return None
             lease = Lease(bind_ip, source_port, listen_port, candidate.ip, candidate.port)
-            proof = verifier(result)
-            if (not isinstance(proof, EntryVerification) or not proof.reaches_qbt_listener
-                    or not proof.general_purpose or self._precondition_gap()
+            generation = object()
+            proof = verifier(result, generation)
+            if (not isinstance(proof, EntryVerification) or proof.generation is not generation
+                    or proof.reaches_qbt_listener is not True or proof.general_purpose is not True
+                    or self._precondition_gap()
                     or self._healthy(lease) is not True):
                 return None
             if self._settings() != self._baseline:
@@ -100,10 +114,10 @@ class LeaseMaintainer(MappingMaintainer):
                 return None
             return proof
 
-        super().__init__(manager, [(host, port)], verifier=verify,
+        super().__init__(manager, servers, verifier=verify,
                          expected_listen_port=listen_port, interval=10,
                          probe_kwargs=dict(bind_ip=bind_ip, source_port=source_port,
-                                           require_remote_close=True, min_success=1))
+                                           require_remote_close=True, min_success=len(expected), require_all=True))
 
     def _settings(self):
         prefs = self.manager.client.get_preferences()
@@ -125,26 +139,37 @@ class LeaseMaintainer(MappingMaintainer):
                 return self._lost(f'lease error: {exc}')
             raise
 
+    def _active_gap(self, current: Lease):
+        gap = self._precondition_gap()
+        if gap:
+            return gap
+        if self._settings() != (current.public_ip, current.public_port):
+            self._halted = True
+            return 'user edited announce preferences'
+        return None
+
     def _tick(self) -> MaintainOutcome:
         current = self.lease
         if self.manager.has_active_override():
             if current is None:
                 return self._lost('recover previous or incomplete override before probing')
-            gap = self._precondition_gap()
+            gap = self._active_gap(current)
             if gap:
                 return self._lost(gap)
-            if self._settings() != (current.public_ip, current.public_port):
-                self._halted = True
-                return self._lost('user edited announce preferences')
             if self._healthy(current) is not True:
                 return self._lost('route, forward or entry lost')
-            if self._peer_active(current) is True:
-                return MaintainOutcome('noop', 'peer_active', 'mapped IPv4 TCP traffic')
-            gap = self._precondition_gap()
+            active = self._peer_active(current) is True
+            # Both callbacks may take time. Recheck before accepting activity or sending traffic.
+            gap = self._active_gap(current)
             if gap:
                 return self._lost(gap)
+            if active:
+                return MaintainOutcome('noop', 'peer_active', 'mapped IPv4 TCP traffic')
             if self._heartbeat(current) is not True:
                 return self._lost('idle heartbeat failed')
+            gap = self._active_gap(current)
+            if gap:
+                return self._lost(gap)
             return MaintainOutcome('noop', 'kept_alive', 'idle TCP heartbeat sent')
 
         self.lease = None

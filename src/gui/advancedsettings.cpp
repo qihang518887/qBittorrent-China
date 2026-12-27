@@ -173,6 +173,9 @@ namespace
         ANNOUNCE_ALL_TIERS,
         ANNOUNCE_IP,
         ANNOUNCE_PORT,
+        OBSERVED_IPV4,
+        TCP_PUNCH_ENABLED,
+        TCP_PUNCH_TARGETS,
         MAX_CONCURRENT_HTTP_ANNOUNCES,
         STOP_TRACKER_TIMEOUT,
         PEER_TURNOVER,
@@ -345,6 +348,9 @@ void AdvancedSettings::saveAdvancedSettings() const
     session->setAnnounceIP(addr.toString());
     // Announce Port
     session->setAnnouncePort(m_spinBoxAnnouncePort.value());
+    session->setObservedIPv4(m_comboBoxObservedIPv4.currentData().toString());
+    const QString targets = m_tcpPunchTargets.text().simplified();
+    session->setTcpPunchTargets(m_tcpPunchEnabled.isChecked() ? (targets.isEmpty() ? u"auto"_s : targets) : QString());
     // Max concurrent HTTP announces
     session->setMaxConcurrentHTTPAnnounces(m_spinBoxMaxConcurrentHTTPAnnounces.value());
     // Stop tracker timeout
@@ -880,6 +886,31 @@ void AdvancedSettings::loadAdvancedSettings()
     addRow(ANNOUNCE_PORT, (tr("Port reported to trackers (requires restart) [0: listening port]")
         + u' ' + makeLink(u"https://www.libtorrent.org/reference-Settings.html#announce_port", u"(?)"))
         , &m_spinBoxAnnouncePort);
+    m_comboBoxObservedIPv4.addItem(u"关闭"_s, QString());
+    const QString observed = session->observedIPv4();
+    const auto addresses = QNetworkInterface::allAddresses();
+    for (const QHostAddress &address : addresses)
+    {
+        if ((address.protocol() == QAbstractSocket::IPv4Protocol) && !address.isLoopback()
+            && (m_comboBoxObservedIPv4.findData(address.toString()) < 0))
+            m_comboBoxObservedIPv4.addItem(address.toString(), address.toString());
+    }
+    if (!observed.isEmpty() && (m_comboBoxObservedIPv4.findData(observed) < 0))
+        m_comboBoxObservedIPv4.addItem(observed + u"（未列出）"_s, observed);
+    if (!observed.isEmpty())
+        m_comboBoxObservedIPv4.setCurrentIndex(m_comboBoxObservedIPv4.findData(observed));
+    m_comboBoxObservedIPv4.setToolTip(u"每 10 秒观察本机指定地址的 BT 入站流量，变化时写入执行日志。不发起探测，不修改端口汇报。"_s);
+    addRow(OBSERVED_IPV4, u"IPv4 TCP 入站观察（仅本机诊断）"_s, &m_comboBoxObservedIPv4);
+    const QString configuredTargets = session->tcpPunchTargets();
+    m_tcpPunchEnabled.setChecked(!configuredTargets.isEmpty());
+    m_tcpPunchEnabled.setToolTip(u"需启用 UPnP 并重启。双 TCP STUN 一致即临时汇报，不保证入站成功。默认每 5 秒向百度或 QQ 发送 HTTP HEAD，服务方可见出口 IP。取消勾选立即撤销。"_s);
+    addRow(TCP_PUNCH_ENABLED, u"启用 IPv4 TCP 自动打洞（实验性）"_s, &m_tcpPunchEnabled);
+    m_tcpPunchTargets.setText((configuredTargets == u"auto") ? QString() : configuredTargets);
+    m_tcpPunchTargets.setPlaceholderText(u"自动（留空）；STUN1 STUN2 HTTP保活"_s);
+    m_tcpPunchTargets.setToolTip(u"自定义时填入两个不同 IP 的 TCP STUN 目标和一个允许每 5 秒访问的 HTTP 目标。格式为 域名:端口 或 IPv4:端口，以空格分隔。"_s);
+    m_tcpPunchTargets.setEnabled(m_tcpPunchEnabled.isChecked());
+    connect(&m_tcpPunchEnabled, &QCheckBox::toggled, &m_tcpPunchTargets, &QWidget::setEnabled);
+    addRow(TCP_PUNCH_TARGETS, u"TCP 打洞自定义目标"_s, &m_tcpPunchTargets);
     // Auto Ban Unknown Peer from China
     m_autoBanUnknownPeer.setChecked(session->isAutoBanUnknownPeerEnabled());
     addRow(CONFIRM_AUTO_BAN_UNKNOWN_PEER, tr("Auto Ban Unknown Peer from China"), &m_autoBanUnknownPeer);

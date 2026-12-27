@@ -425,6 +425,12 @@ namespace BitTorrent
         virtual void setAnnounceIP(const QString &ip) = 0;
         virtual int announcePort() const = 0;
         virtual void setAnnouncePort(int port) = 0;
+        virtual QString observedIPv4() const = 0;
+        virtual QString tcpPunchTargets() const = 0;
+        virtual void setTcpPunchTargets(const QString &targets) = 0;
+        virtual int tcpPunchPort() const = 0;
+        virtual void setObservedIPv4(const QString &address) = 0;
+        virtual QString inboundObservationStatus() const = 0;
         virtual int maxConcurrentHTTPAnnounces() const = 0;
         virtual void setMaxConcurrentHTTPAnnounces(int value) = 0;
         virtual bool isReannounceWhenAddressChangedEnabled() const = 0;

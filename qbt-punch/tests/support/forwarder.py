@@ -21,6 +21,7 @@ class ForwardedConnection:
     upstream_ok: bool
     bytes_up: int = 0
     bytes_down: int = 0
+    upstream_source: tuple[str, int] | None = None
     error: str = ""
 
 
@@ -30,9 +31,9 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
         record = ForwardedConnection(self.client_address[:2], False)
         with server.lock:
             server.connections.append(record)
-        if server.blocked:
-            self.request.close()
+        if server.blocked or (server.admit is not None and not server.admit()):
             record.error = "blocked"
+            self.request.close()
             return
         if server.hang:
             # Never answer: caller-side connect timeout test.
@@ -45,6 +46,7 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
             record.error = f"{type(exc).__name__}: {exc}"
             self.request.close()
             return
+        record.upstream_source = upstream.getsockname()[:2]
         record.upstream_ok = True
         try:
             sockets = [self.request, upstream]
@@ -56,7 +58,11 @@ class _ForwardHandler(socketserver.BaseRequestHandler):
                 if not ready:
                     continue
                 for sock in ready:
-                    data = sock.recv(65536)
+                    try:
+                        data = sock.recv(65536)
+                    except (ConnectionResetError, ConnectionAbortedError) as exc:
+                        record.error = f"{type(exc).__name__}: {exc}"
+                        return
                     if not data:
                         return
                     other = upstream if sock is self.request else self.request
@@ -86,6 +92,7 @@ class Forwarder(socketserver.ThreadingTCPServer):
         self.upstream = upstream
         self.timeout = timeout
         self.blocked = False
+        self.admit = None
         self.hang = False
         self.lock = threading.Lock()
         self.connections: list[ForwardedConnection] = []

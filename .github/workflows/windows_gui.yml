@@ -112,6 +112,8 @@ jobs:
             https://github.com/arvidn/libtorrent.git `
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
+          git apply "$env:GITHUB_WORKSPACE/patches/libtorrent/windows-tcp-port-reuse.patch"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CFLAGS+=" /guard:cf"
           $env:CXXFLAGS+=" /guard:cf"
           $env:LDFLAGS+=" /GUARD:CF"
@@ -132,6 +134,8 @@ jobs:
           cmake --install build
 
       - name: Build qBittorrent
+        env:
+          CTEST_OUTPUT_ON_FAILURE: '1'
         run: |
           cmake `
             -B build `
@@ -148,6 +152,14 @@ jobs:
             -DVERBOSE_CONFIGURE=ON `
             --graphviz=build/target_graph.dot
           cmake --build build
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The GUI subsystem may not write QtTest diagnostics to the CTest console on Windows.
+          foreach ($iteration in 1..3) {
+            $report = "$env:RUNNER_TEMP/punch-$iteration.txt"
+            $test = Start-Process build/test/testloopbackstun.exe -ArgumentList "-o `"$report`",txt" -Wait -PassThru
+            Get-Content $report
+            if ($test.ExitCode -ne 0) { throw "TCP punch repetition $iteration failed" }
+          }
           cmake --build build --target check
 
       - name: Prepare build artifacts

@@ -14,6 +14,7 @@ set(testFiles
     testconceptsstringable.cpp
     testglobal.cpp
     testhttprequestparser.cpp
+    testloopbackstun.cpp
     testorderedset.cpp
     testpath.cpp
     testpeerfilter.cpp

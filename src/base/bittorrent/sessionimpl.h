@@ -80,6 +80,8 @@ namespace BitTorrent
     enum class MoveStorageContext;
 
     class InfoHash;
+    class MappedPeerObserver;
+    class TcpPunch;
     class ResumeDataStorage;
     class Torrent;
     class TorrentContentRemover;
@@ -389,6 +391,12 @@ namespace BitTorrent
         void setAnnounceIP(const QString &ip) override;
         int announcePort() const override;
         void setAnnouncePort(int port) override;
+        QString observedIPv4() const override;
+        QString tcpPunchTargets() const override;
+        void setTcpPunchTargets(const QString &targets) override;
+        int tcpPunchPort() const override { return m_tcpPunchPort; }
+        void setObservedIPv4(const QString &address) override;
+        QString inboundObservationStatus() const override;
         int maxConcurrentHTTPAnnounces() const override;
         void setMaxConcurrentHTTPAnnounces(int value) override;
         bool isReannounceWhenAddressChangedEnabled() const override;
@@ -598,6 +606,10 @@ namespace BitTorrent
         void processBannedIPs(lt::ip_filter &filter);
         QStringList getListeningIPs() const;
         void configureListeningInterface();
+        void configureInboundObservation();
+        void startTcpPunch(const QString &address, int externalPort);
+        void stopTcpPunch();
+        void applyTcpPunchPort(int temporaryPort);
         void enableTracker(bool enable);
         void enableBandwidthScheduler();
         void populateAdditionalTrackers();
@@ -740,6 +752,8 @@ namespace BitTorrent
         CachedSettingValue<bool> m_includeOverheadInLimits;
         CachedSettingValue<QString> m_announceIP;
         CachedSettingValue<int> m_announcePort;
+        CachedSettingValue<QString> m_observedIPv4;
+        CachedSettingValue<QString> m_tcpPunchTargets;
         CachedSettingValue<int> m_maxConcurrentHTTPAnnounces;
         CachedSettingValue<bool> m_isReannounceWhenAddressChangedEnabled;
         CachedSettingValue<int> m_stopTrackerTimeout;
@@ -835,6 +849,11 @@ namespace BitTorrent
         SettingValue<bool> m_startPaused;
 
         lt::session *m_nativeSession = nullptr;
+        MappedPeerObserver *m_mappedPeerObserver = nullptr;
+        TcpPunch *m_tcpPunch = nullptr;
+        int m_tcpPunchPort = 0;
+        QString m_tcpPunchAddress;
+        int m_tcpPunchMapping = -1;
         NativeSessionExtension *m_nativeSessionExtension = nullptr;
 
         bool m_deferredConfigureScheduled = false;

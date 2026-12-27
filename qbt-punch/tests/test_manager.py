@@ -282,6 +282,14 @@ class GateTests(ManagerCase):
         with self.assertRaises(TypeError):
             m.probe(SERVERS)
 
+    def test_non_boolean_attestation_never_writes(self):
+        self.start()
+        manager = self.manager()
+        for flags in (('false', True), (True, 'false'), (True, 1)):
+            proof = EntryVerification('203.0.113.50', 45000, *flags, 'invalid flags')
+            self.assertEqual(manager.apply_candidate(consistent(), proof).code, 'unverified_entry')
+        self.assertFalse(self.qbt.preference_writes)
+
     def test_entry_verification_rejects_bad_fields(self):
         for args in (("203.0.113.50", 0, True, True, "m"),
                      ("203.0.113.50", 45000, True, True, ""),

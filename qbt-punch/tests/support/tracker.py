@@ -52,7 +52,9 @@ class FakeTracker(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, host: str = "127.0.0.1", port: int = 0, *,
-                 interval: int = 30) -> None:
+                 interval: int = 30, track_seeds: bool = False) -> None:
+        self.track_seeds = track_seeds
+        self.seeds: dict[tuple[str, str], tuple[str, int]] = {}
         self.announces: list[AnnounceRecord] = []
         self.peers: list[dict] = []          # [{"ip": .., "port": ..}]
         self.interval = interval
@@ -116,6 +118,19 @@ class _TrackerHandler(BaseHTTPRequestHandler):
             self.server.announces.append(record)
             peers = list(self.server.peers)
             ignore = self.server.ignore_client_ip
+            if self.server.track_seeds:
+                # Only publish the HTTP source and announced port, never a supplied IP.
+                swarm = record.info_hash_hex
+                peer_id = params.get('peer_id', '')
+                key = (swarm, peer_id)
+                if len(swarm) == 40 and len(peer_id) == 20:
+                    if params.get('event') == 'stopped':
+                        self.server.seeds.pop(key, None)
+                    elif params.get('left') == '0' and 0 < record.reported_port <= 65535:
+                        self.server.seeds[key] = (record.peer_ip, record.reported_port)
+                    peers = [{'ip': ip, 'port': port}
+                             for (info, owner), (ip, port) in self.server.seeds.items()
+                             if info == swarm and owner != peer_id]
         if ignore:
             params["ip"] = self.client_address[0]
         body = _bencode_scrape(peers, self.server.interval)
@@ -199,6 +214,22 @@ def _bdecode(data: bytes, index: int):
     length = int(data[index:colon])
     start = colon + 1
     return data[start:start + length], start + length
+
+
+def discover_seeds(tracker_url: str, info_hash: bytes, peer_id: bytes, port: int) -> list:
+    """Independent loopback leecher: no candidate, client settings or tracker state input."""
+    parsed = urllib.parse.urlsplit(tracker_url)
+    if parsed.scheme != 'http' or parsed.hostname != '127.0.0.1':
+        raise ValueError('loopback tracker required')
+    query = urllib.parse.urlencode(dict(info_hash=info_hash, peer_id=peer_id, port=port,
+                                        uploaded=0, downloaded=0, left=1, compact=1, event='started'))
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(f'{tracker_url}?{query}', timeout=2) as response:
+        return parse_scrape_response(response.read())['peers']
 
 
 class FakeAnnouncer:

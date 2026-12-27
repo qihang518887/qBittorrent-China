@@ -47,6 +47,8 @@ class EntryVerification:
     general_purpose: bool
     method: str
     details: str = ""
+    # Lease mode only: correlate the callback with this particular probe, not just IP:P.
+    generation: object | None = None
 
     def __post_init__(self) -> None:
         ipaddress.ip_address(self.candidate_ip)
@@ -131,7 +133,7 @@ class PunchManager:
         cand = consistency.candidate
         if (
             not isinstance(verification, EntryVerification)
-            or not verification.reaches_qbt_listener
+            or verification.reaches_qbt_listener is not True
         ):
             return PunchAttemptResult(
                 False,
@@ -141,7 +143,7 @@ class PunchManager:
                 "reach qBittorrent's BT listener",
                 consistency=consistency,
             )
-        if not verification.general_purpose:
+        if verification.general_purpose is not True:
             return PunchAttemptResult(
                 False,
                 "unverified_entry",
@@ -388,8 +390,8 @@ class MappingMaintainer:
 
         if (
             not isinstance(verification, EntryVerification)
-            or not verification.reaches_qbt_listener
-            or not verification.general_purpose
+            or verification.reaches_qbt_listener is not True
+            or verification.general_purpose is not True
         ):
             detail = (
                 "candidate entry reachability is not verified as a general-purpose BT entry "

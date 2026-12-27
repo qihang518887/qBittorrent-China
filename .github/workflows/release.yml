@@ -21,11 +21,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Check release sequence
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            python3 .github/check_release.py 5.4.0 </dev/null
+            exit 0
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
             | python3 .github/check_release.py "$GITHUB_REF_NAME"
@@ -56,9 +59,37 @@ jobs:
     needs: version
     uses: ./.github/workflows/linux_arm64.yml
 
+  verify_packages:
+    needs: [python, webui, health, windows_gui, linux_nogui, linux_arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: assets
+
+      - name: Verify all platform packages without release permissions
+        working-directory: assets
+        run: |
+          set -euo pipefail
+          files=(qbittorrent-windows-x64-setup.exe qbittorrent-windows-x64.zip
+                qbittorrent-nox-x86_64.AppImage qbittorrent-nox-linux-arm64-static.tar.gz)
+          for file in "${files[@]}"; do test -s "$file"; done
+          file qbittorrent-windows-x64-setup.exe | grep -F 'PE32'
+          file qbittorrent-nox-x86_64.AppImage | grep -F 'ELF 64-bit'
+          unzip -tq qbittorrent-windows-x64.zip
+          tar -tzf qbittorrent-nox-linux-arm64-static.tar.gz | grep -Fx qbittorrent-nox
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-checksums
+          path: assets/SHA256SUMS.txt
+          if-no-files-found: error
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
-    needs: [python, webui, health, windows_gui, linux_nogui, linux_arm64]
+    needs: verify_packages
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,23 +99,20 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: assets
-
-      - name: Verify and publish all platforms together
+      - name: Publish the verified packages together
         working-directory: assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          files=(qbittorrent-windows-x64-setup.exe qbittorrent-windows-x64.zip
-                qbittorrent-nox-x86_64.AppImage qbittorrent-nox-linux-arm64-static.tar.gz)
-          for file in "${files[@]}"; do test -s "$file"; done
-          unzip -tq qbittorrent-windows-x64.zip
-          tar -tzf qbittorrent-nox-linux-arm64-static.tar.gz | grep -Fx qbittorrent-nox
-          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          mapfile -t files < <(cut -c 67- SHA256SUMS.txt)
+          test "${#files[@]}" -eq 4
           # A deleted or moved tag must not publish a different commit's binaries.
           ref=$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')
           current=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
           test "$current" = "$GITHUB_SHA"
-          gh release create --verify-tag --generate-notes --title "qBittorrent 增强版 $GITHUB_REF_NAME" \
+          gh release create --verify-tag --generate-notes --title "qBittorrent-China $GITHUB_REF_NAME" \
+            --notes "非官方分支。$GITHUB_REF_NAME 是 qBittorrent-China 独立发行号；客户端基于增强版 5.x，不对应官方同名版本。" \
             -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt

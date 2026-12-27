@@ -107,7 +107,7 @@ def peer(port, success):
         require(result.startswith('unreachable ' + expected + ' '), 'unexpected access or empty tracker')
 
 
-def verify(result):
+def verify(result, generation):
     port = result.candidate.port
     announce(port)
     reply = run(PEER, BIN, 'peer')
@@ -115,7 +115,8 @@ def verify(result):
     if reply != f'handshake {result.candidate.ip}:{port}':
         require(reply.startswith(f'unreachable {result.candidate.ip}:{port} '), 'unexpected response')
         return None
-    return EntryVerification(result.candidate.ip, port, True, True, 'isolated BT stand-in only')
+    return EntryVerification(result.candidate.ip, port, True, True, 'isolated BT stand-in only',
+                             generation=generation)
 
 
 def check_applied(loop, port):
