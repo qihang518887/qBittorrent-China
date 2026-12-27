@@ -19,14 +19,17 @@ jobs:
           test "$(uname -m)" = aarch64
           docker build --file .github/arm64.Dockerfile --output type=local,dest=out .
 
-      - name: Verify architecture, static linkage and startup
+      - name: Verify architecture and static linkage
         run: |
           cd out
           readelf -h qbittorrent-nox | grep AArch64
           readelf -l -d qbittorrent-nox > elf.txt
           if grep -E 'INTERP|NEEDED' elf.txt; then exit 1; fi
-          ./qbittorrent-nox --version
           tar -czf qbittorrent-nox-linux-arm64-static.tar.gz qbittorrent-nox
+
+      - name: Verify ARM64 nox in loopback-only namespaces
+        timeout-minutes: 4
+        run: bash .github/isolated-nox.sh out/qbittorrent-nox --dual-punch --dual-punch-conflict
 
       - uses: actions/upload-artifact@v7
         with:

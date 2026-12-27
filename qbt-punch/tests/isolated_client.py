@@ -264,8 +264,8 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         with opener.open(req, timeout=3) as response:
             return response.read()
 
-    def wait_for(check, message):
-        deadline = time.monotonic() + 25
+    def wait_for(check, message, timeout=25):
+        deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             require(process.poll() is None, 'client exited early')
             if check():
@@ -372,6 +372,31 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 require(client.connect_ex(('::1', port)) == errno.ECONNREFUSED, 'stale IPv6 listener')
         print('IPv6 direct', port, 'handshake OK' if active else 'withdrawn', flush=True)
 
+    if mode == '--punch-guards':
+        sink, targets = idle
+        require(prefs()['tcp_punch_targets'] == targets, 'persisted targets not loaded')
+        configure(tcp_punch_targets='')
+        configure(tcp_punch_targets=targets)
+        wait_for(lambda: prefs()['tcp_punch_port'] == forward.public_port, 'persisted listener did not share port')
+        wait_for(lambda: query(baseline) == [forward.endpoint], 'filtered port was not announced')
+        require(not bt_handshake_connect(query(baseline)[0], baseline, b'-CI0005-abcdefghijkl').ok, 'restricted mapping admitted a peer')
+        require(prefs()['tcp_punch_port'] == forward.public_port, 'external verification incorrectly required')
+        configure(announce_port=18123)
+        wait_for(lambda: not prefs()['tcp_punch_port'], 'manual override not respected')
+        wait_for(lambda: query(baseline) == [('127.0.0.1', 18123)], 'manual override not announced')
+        configure(tcp_punch_targets='')
+        require(prefs()['announce_port'] == 18123, 'disabling overwrote manual edit')
+        configure(announce_port=0, anonymous_mode=True)
+        configure(tcp_punch_targets=targets)
+        wait_for(lambda: igd.valid >= 2, 'missing anonymous fixture')
+        require(not select.select([sink], [], [], 6)[0] and not prefs()['tcp_punch_port'], 'anonymous mode leaked')
+        configure(tcp_punch_targets='')
+        configure(anonymous_mode=False, proxy_type='SOCKS5', proxy_ip='127.0.0.1', proxy_port=18333)
+        configure(tcp_punch_targets=targets)
+        wait_for(lambda: igd.valid >= 3, 'missing proxy fixture')
+        require(not select.select([sink], [], [], 6)[0] and not prefs()['tcp_punch_port'], 'proxy bypassed')
+        print('persisted listener, filtered inbound, manual port, anonymity and proxy guards OK', flush=True)
+        return
     if mode in ('--punch', '--punch-conflict'):
         sink, targets = idle
         require(not prefs()['tcp_punch_targets'] and not prefs()['tcp_punch_port'], 'punch enabled by default')
@@ -390,6 +415,11 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
         check_ipv6(forward.public_port, True)
         sink.settimeout(7)
         for tick in (1, 2, 3):
+            if tick == 2:
+                endpoint, = query(baseline)
+                require(endpoint == forward.endpoint, 'piece did not use the advertised port')
+                fetch_piece(endpoint, baseline, (root / 'baseline.bin').read_bytes())
+                print('piece received between two fixed heartbeats', flush=True)
             conn, peer = sink.accept()
             with conn:
                 elapsed = time.monotonic() - applied
@@ -403,14 +433,10 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 status = b'503 Unavailable' if tick == 3 else b'204 No Content'
                 conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\n\r\n')
                 print('punch heartbeat', tick, peer, round(elapsed, 2), status, flush=True)
-            if tick == 1:
-                check_existing(forward.public_port)
         wait_for(lambda: not prefs()['tcp_punch_port'], 'failed keepalive did not restore')
         check_existing(18080)
         check_ipv6(forward.public_port, False)
-        configure(tcp_punch_targets='')
-        configure(tcp_punch_targets=targets)
-        wait_for(lambda: prefs()['tcp_punch_port'] == replacement.public_port, 'replacement not advertised')
+        wait_for(lambda: prefs()['tcp_punch_port'] == replacement.public_port, 'automatic reprobe failed', timeout=40)
         check_existing(replacement.public_port)
         configure(tcp_punch_targets='')
         check_existing(18080)
@@ -597,8 +623,8 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    punch = mode in ('--punch', '--punch-conflict')
-    dual_only = ('--punch', '--punch-conflict', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
+    punch = mode in ('--punch', '--punch-conflict', '--punch-guards')
+    dual_only = ('--punch', '--punch-conflict', '--punch-guards', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
                  '--partial-ticket', '--duplicate-ticket')
     require(not dual or mode in ('--reprobe', '--restricted', *dual_only), 'unknown dual mode')
     require(dual or mode not in dual_only, 'second target required')
@@ -640,6 +666,11 @@ def main():
             sink.listen(2)
             idle = (sink, f'127.0.0.2:{stun.server_address[1]} 127.0.0.3:{second.server_address[1]} 127.0.0.1:{sink.getsockname()[1]}')
             del env['QBT_CHINA_TEST_SECOND_STUN_PORT']
+            if mode == '--punch-guards':
+                forward.blocked = True
+                with config.open('a') as settings:
+                    settings.write(f'\n[BitTorrent]\nSession\\TcpPunchTargets={idle[1]}\n')
+                del env['QBT_CHINA_REUSE_TCP_PORT']
         native = not punch and mode not in (None, '--renewal', '--observe')
         if native:
             verifier.bind(('127.0.0.1', 0))
@@ -658,7 +689,8 @@ def main():
                          check_reannounce=dual and (mode == '--reprobe' or punch), igd=igd)
                 if punch:
                     expected = 2 if mode == '--punch' else 1
-                    require(stun.connection_count == second.connection_count == igd.valid == expected, 'wrong probe count')
+                    lookups = 3 if mode == '--punch-guards' else 1
+                    require(stun.connection_count == second.connection_count == expected and igd.valid == lookups, 'wrong probe count')
                     for server in (stun, second):
                         require(all(c.peer == ('127.0.0.1', 18080) and c.answered for c in server.state.connections), 'wrong source')
                     print(option, expected, 'rounds without verification tickets OK', flush=True)

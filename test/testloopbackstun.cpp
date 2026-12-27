@@ -9,12 +9,14 @@
 #endif
 
 #include <QHostAddress>
+#include <QElapsedTimer>
 #include <QNetworkProxy>
 #include <QTcpServer>
 #include <QTest>
 
 #include "base/bittorrent/gatewaymapping.h"
 #include "base/bittorrent/loopbackstun.h"
+#include "base/bittorrent/tcppunch.h"
 
 using namespace BitTorrent;
 
@@ -23,6 +25,17 @@ class TestLoopbackStun final : public QObject
     Q_OBJECT
 
 private slots:
+    void testPunchTargets()
+    {
+        const auto valid = TcpPunch::parse(QStringLiteral("127.0.0.2:3478 127.0.0.3:3478 127.0.0.1:80"));
+        QCOMPARE(valid[0].port, 3478);
+        QCOMPARE(valid[1].ip, QHostAddress(0x7f000003U));
+        QCOMPARE(valid[2].port, 80);
+        for (const auto *text : {"", "127.0.0.2:1 127.0.0.2:2 127.0.0.1:80", "127.0.0.2:1 127.0.0.3:2",
+                 "127.0.0.2:0 127.0.0.3:2 127.0.0.1:80", "127.0.0.2:1 127.0.0.3:2 192.0.2.1:80"})
+            QVERIFY(!TcpPunch::parse(QString::fromLatin1(text))[0].port);
+    }
+
     void testGatewayDescription()
     {
         const QUrl root {QStringLiteral("http://10.100.0.1:5000/igd/root.xml")};
@@ -160,6 +173,55 @@ private slots:
         QTest::qWait(10);
         QCOMPARE(callbacks, 1);
         QVERIFY(!server.hasPendingConnections());
+        if (mode == 6)
+        {
+            // Keep the real patched Windows libtorrent listener alive throughout both probes and renewals.
+            QTcpServer second;
+            QTcpServer sink;
+            second.setProxy(QNetworkProxy::NoProxy);
+            sink.setProxy(QNetworkProxy::NoProxy);
+            QVERIFY(second.listen(QHostAddress(0x7f000002U)));
+            QVERIFY(sink.listen(QHostAddress::LocalHost));
+            QTcpServer first;
+            first.setProxy(QNetworkProxy::NoProxy);
+            QVERIFY(first.listen(QHostAddress::LocalHost));
+            const TcpPunch::Targets targets {{{first.serverAddress(), first.serverPort()},
+                {second.serverAddress(), second.serverPort()}, {sink.serverAddress(), sink.serverPort()}}};
+            int announced = 0;
+            TcpPunch punch(nullptr, targets, {QHostAddress::LocalHost, source}, [&] { return allowed; },
+                [&](int port) { announced = port; });
+            for (auto *target : {&first, &second})
+            {
+                QTRY_VERIFY(target->hasPendingConnections());
+                auto *peer = target->nextPendingConnection();
+                QCOMPARE(peer->peerPort(), source);
+                QTRY_COMPARE(peer->bytesAvailable(), 20);
+                QCOMPARE(announced, 0);
+                peer->write(QByteArray::fromHex("0101000c2112a442") + peer->readAll().mid(8)
+                    + QByteArray::fromHex("0020000800019340ea12d543"));
+                peer->disconnectFromHost();
+            }
+            QTRY_COMPARE(announced, 45650);
+            QElapsedTimer elapsed;
+            elapsed.start();
+            for (int tick = 1; tick <= 2; ++tick)
+            {
+                QTRY_VERIFY_WITH_TIMEOUT(sink.hasPendingConnections(), 7000);
+                QVERIFY(qAbs(elapsed.elapsed() - tick * 5000) < 1500);
+                auto *peer = sink.nextPendingConnection();
+                QCOMPARE(peer->peerPort(), source);
+                QTRY_VERIFY(peer->canReadLine());
+                QCOMPARE(peer->readLine(), QByteArrayLiteral("HEAD / HTTP/1.1\r\n"));
+                peer->readAll();
+                peer->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                peer->disconnectFromHost();
+            }
+            QCOMPARE(announced, 45650);
+            allowed = false;
+            punch.check();
+            QCOMPARE(announced, 0);
+            QVERIFY(!first.hasPendingConnections() && !second.hasPendingConnections());
+        }
     }
 };
 

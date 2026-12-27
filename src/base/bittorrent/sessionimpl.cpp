@@ -836,6 +836,14 @@ void SessionImpl::startTcpPunch(const QString &address, const int externalPort)
             return false;
 #endif
         const auto ips = getListeningIPs();
+        if (!networkInterface().isEmpty())
+        {
+            const auto entries = QNetworkInterface::interfaceFromName(networkInterface()).addressEntries();
+            if (std::none_of(entries.cbegin(), entries.cend(), [&ip](const auto &entry) { return entry.ip() == ip; }))
+                return false;
+            if (ips.contains(networkInterface()))
+                return true;
+        }
         return (ips.contains(ip.toString()) || ips.contains(u"0.0.0.0"_s)) && QNetworkInterface::allAddresses().contains(ip);
     }, [this](int p) { applyTcpPunchPort(p); });
 #else
@@ -2536,6 +2544,15 @@ void SessionImpl::applyNetworkInterfacesSettings(lt::settings_pack &settingsPack
         else
         {
             // ip holds an interface name
+            if (m_tcpPunchPort && (m_tcpPunchPort != port()))
+            {
+                const auto addresses = QNetworkInterface::interfaceFromName(ip).addressEntries();
+                for (const auto &entry : addresses)
+                {
+                    if ((entry.ip().protocol() == QAbstractSocket::IPv6Protocol) && entry.ip().isGlobal())
+                        endpoints << u"[%1]:%2"_s.arg(entry.ip().toString()).arg(m_tcpPunchPort);
+                }
+            }
 #ifdef Q_OS_WIN
             // On Vista+ versions and after Qt 5.5 QNetworkInterface::name() returns
             // the interface's LUID and not the GUID.
@@ -6848,6 +6865,11 @@ void SessionImpl::handleListenSucceededAlert(const lt::listen_succeeded_alert *a
 
 void SessionImpl::handleListenFailedAlert(const lt::listen_failed_alert *alert)
 {
+#if LIBTORRENT_VERSION_NUM >= 20011
+    if (m_tcpPunch && (alert->socket_type == lt::socket_type_t::tcp) && alert->address.is_v6()
+        && m_tcpPunchPort && (alert->port == m_tcpPunchPort))
+        stopTcpPunch();
+#endif
     const QString proto {toString(alert->socket_type)};
     LogMsg(tr("Failed to listen on IP. IP: \"%1\". Port: \"%2/%3\". Reason: \"%4\"")
         .arg(toString(alert->address), proto, QString::number(alert->port)

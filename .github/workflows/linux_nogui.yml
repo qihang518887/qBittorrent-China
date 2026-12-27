@@ -112,19 +112,10 @@ jobs:
       - name: Verify actual nox announce and inbound TCP in loopback-only namespace
         timeout-minutes: 11
         run: |
-          binary="$PWD/build/qbittorrent-nox"
-          host_net=$(stat -Lc %i /proc/self/ns/net)
-          cd qbt-punch
-          for mode in --dual-punch --dual-punch-conflict --observe --native --native-idle --reprobe --replay --user-edit \
+          bash .github/isolated-nox.sh build/qbittorrent-nox \
+              --dual-punch --dual-punch-conflict --dual-punch-guards --observe --native --native-idle --reprobe --replay --user-edit \
               --dual-reprobe --dual-conflict --dual-silent --dual-restricted --dual-wrong-client --dual-gateway-loss \
-              --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket; do
-            sudo unshare --net -- bash -eu -c '
-            ip link set lo up
-            exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
-              env -i PATH=/usr/bin:/bin GITHUB_ACTIONS=true LD_LIBRARY_PATH="$3" \
-              /usr/bin/python3 -B -m tests.isolated_client "$4" "$5" "$6"
-            ' bash "$(id -u)" "$(id -g)" "${LD_LIBRARY_PATH:-}" "$binary" "$host_net" "$mode"
-          done
+              --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket
 
       - name: Prepare build artifacts
         run: |
