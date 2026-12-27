@@ -37,13 +37,19 @@ jobs:
           where.exe ninja
           ninja --version
 
-      # https://learn.microsoft.com/en-us/vcpkg/users/binarycaching#gha
-      - name: Set variables for vcpkg
-        uses: actions/github-script@v9
+      - name: Identify Windows build inputs
+        id: toolchain
+        run: |
+          $ports = git -C "$env:vcpkg_path" rev-parse HEAD
+          if ($LASTEXITCODE -or !$ports -or !$env:VCToolsVersion) { throw 'Unknown build toolchain' }
+          "install=$([IO.Path]::GetFullPath("$env:libtorrent_path/install"))" >> $env:GITHUB_OUTPUT
+          "abi=$env:VCToolsVersion-$env:WindowsSDKVersion-$ports".Replace('\', '') >> $env:GITHUB_OUTPUT
+
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v4
         with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', (process.env.ACTIONS_CACHE_URL || ''));
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', (process.env.ACTIONS_RUNTIME_TOKEN || ''));
+          path: ${{ runner.temp }}/vcpkg-archives
+          key: vcpkg-x64-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('.github/workflows/windows_gui.yml') }}
 
       - name: Install dependencies with vcpkg
         run: |
@@ -64,11 +70,9 @@ jobs:
             "boost-build:x64-windows-static-md-release",
             "openssl:x64-windows-static-md-release",
             "zlib:x64-windows-static-md-release"
-          ${{ env.vcpkg_path }}/vcpkg.exe upgrade `
-            --no-dry-run `
-            --overlay-triplets="${{ env.vcpkg_path }}/triplets_overlay"
+          New-Item -Force -ItemType Directory "$env:RUNNER_TEMP/vcpkg-archives" | Out-Null
           ${{ env.vcpkg_path }}/vcpkg.exe install `
-            --binarysource="clear;x-gha,readwrite" `
+            --binarysource="clear;files,$env:RUNNER_TEMP/vcpkg-archives,readwrite" `
             --clean-after-build `
             --overlay-triplets="${{ env.vcpkg_path }}/triplets_overlay" `
             $packages
@@ -103,7 +107,15 @@ jobs:
           modules: qtimageformats
           cache: true
 
+      - name: Cache patched static libtorrent
+        id: lt
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.toolchain.outputs.install }}
+          key: lt-x64-${{ steps.toolchain.outputs.abi }}-${{ hashFiles('.github/workflows/windows_gui.yml', 'patches/libtorrent/windows-tcp-port-reuse.patch') }}
+
       - name: Install libtorrent
+        if: steps.lt.outputs.cache-hit != 'true'
         run: |
           git clone `
             --branch v${{ env.libtorrent_version }} `
@@ -112,6 +124,7 @@ jobs:
             https://github.com/arvidn/libtorrent.git `
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
+          if ((git rev-parse HEAD) -ne '6da363d2994f17c0b3c0450d124cf73a31a73847') { throw 'Unexpected libtorrent revision' }
           git apply "$env:GITHUB_WORKSPACE/patches/libtorrent/windows-tcp-port-reuse.patch"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CFLAGS+=" /guard:cf"
