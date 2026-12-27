@@ -140,6 +140,7 @@ jobs:
           cp .github/workflows/helper/appimage/org.qbittorrent.qBittorrent.desktop qbittorrent/usr/share/applications/org.qbittorrent.qBittorrent.desktop
           mkdir -p qbittorrent/usr/share/icons/hicolor/scalable/apps
           cp dist/unix/menuicons/scalable/apps/qbittorrent.svg qbittorrent/usr/share/icons/hicolor/scalable/apps/qbittorrent.svg
+          cp dist/unix/menuicons/192x192/apps/qbittorrent.png qbittorrent/qbittorrent.png
 
       - name: Package AppImage
         env:

@@ -134,6 +134,8 @@ jobs:
           cmake --install build
 
       - name: Build qBittorrent
+        env:
+          CTEST_OUTPUT_ON_FAILURE: '1'
         run: |
           cmake `
             -B build `
@@ -151,6 +153,10 @@ jobs:
             --graphviz=build/target_graph.dot
           cmake --build build
           cmake --build build --target check
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content build/Testing/Temporary/LastTest.log | Select-String -Pattern 'FAIL!|Actual|Expected|Loc:|QWARN|QINFO' -Context 1,2
+            exit 1
+          }
 
       - name: Prepare build artifacts
         run: |

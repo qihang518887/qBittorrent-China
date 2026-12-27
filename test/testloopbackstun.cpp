@@ -180,7 +180,7 @@ private slots:
             QTcpServer sink;
             second.setProxy(QNetworkProxy::NoProxy);
             sink.setProxy(QNetworkProxy::NoProxy);
-            QVERIFY(second.listen(QHostAddress(0x7f000002U)));
+            QVERIFY2(second.listen(QHostAddress(0x7f000002U)), qPrintable(second.errorString()));
             QVERIFY(sink.listen(QHostAddress::LocalHost));
             QTcpServer first;
             first.setProxy(QNetworkProxy::NoProxy);
@@ -192,6 +192,7 @@ private slots:
                 [&](int port) { announced = port; });
             for (auto *target : {&first, &second})
             {
+                qInfo() << "Awaiting STUN" << target->serverAddress() << target->serverPort() << "source" << source;
                 QTRY_VERIFY(target->hasPendingConnections());
                 auto *peer = target->nextPendingConnection();
                 QCOMPARE(peer->peerPort(), source);
@@ -206,6 +207,7 @@ private slots:
             elapsed.start();
             for (int tick = 1; tick <= 2; ++tick)
             {
+                qInfo() << "Awaiting heartbeat" << tick << "port" << announced;
                 QTRY_VERIFY_WITH_TIMEOUT(sink.hasPendingConnections(), 7000);
                 QVERIFY(qAbs(elapsed.elapsed() - tick * 5000) < 1500);
                 auto *peer = sink.nextPendingConnection();
