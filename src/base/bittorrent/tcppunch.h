@@ -26,11 +26,11 @@ namespace BitTorrent
         TcpPunch(QObject *parent, const Targets &targets, const Endpoint &source,
             std::function<bool ()> eligible, std::function<void (int)> apply);
         void check();
+        void reset();
 
     private:
         void probe();
         void heartbeat();
-        void reset();
 
         const Targets m_targets;
         const Endpoint m_source;

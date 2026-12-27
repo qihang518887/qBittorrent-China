@@ -6873,7 +6873,11 @@ void SessionImpl::handleListenFailedAlert(const lt::listen_failed_alert *alert)
 #if LIBTORRENT_VERSION_NUM >= 20011
     if (m_tcpPunch && (alert->socket_type == lt::socket_type_t::tcp) && alert->address.is_v6()
         && m_tcpPunchPort && (alert->port == m_tcpPunchPort))
-        stopTcpPunch();
+    {
+        // Only the companion bind failed. Keep the IPv4 mapping owner so its retry timer can recover.
+        LogMsg(u"[qbt-punch] IPv6 bind failed: %1"_s.arg(m_tcpPunchPort), Log::WARNING);
+        m_tcpPunch->reset();
+    }
 #endif
     const QString proto {toString(alert->socket_type)};
     LogMsg(tr("Failed to listen on IP. IP: \"%1\". Port: \"%2/%3\". Reason: \"%4\"")

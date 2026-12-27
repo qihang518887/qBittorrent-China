@@ -110,9 +110,10 @@ jobs:
           DESTDIR="qbittorrent" cmake --install build
 
       - name: Verify actual nox announce and inbound TCP in loopback-only namespace
-        timeout-minutes: 11
+        timeout-minutes: 14
         run: |
           bash .github/isolated-nox.sh build/qbittorrent-nox \
+              --dual-punch-busy --dual-punch-switch \
               --dual-punch --dual-punch-conflict --dual-punch-guards --observe --native --native-idle --reprobe --replay --user-edit \
               --dual-reprobe --dual-conflict --dual-silent --dual-restricted --dual-wrong-client --dual-gateway-loss \
               --dual-bad-proof --dual-partial-ticket --dual-duplicate-ticket

@@ -372,6 +372,60 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 require(client.connect_ex(('::1', port)) == errno.ECONNREFUSED, 'stale IPv6 listener')
         print('IPv6 direct', port, 'handshake OK' if active else 'withdrawn', flush=True)
 
+    if mode in ('--punch-switch', '--punch-busy'):
+        sink, targets = idle
+        if mode == '--punch-busy':
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as occupied:
+                occupied.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                occupied.bind(('::1', forward.public_port))
+                occupied.listen(1)
+                configure(tcp_punch_targets=targets)
+                marker = f'[qbt-punch] IPv6 bind failed: {forward.public_port}'
+                wait_for(lambda: any(marker in row['message'] for row in json.loads(api('log/main'))),
+                         'missing IPv6 bind failure')
+                wait_for(lambda: not prefs()['tcp_punch_port'], 'busy IPv6 port retained')
+                require(not select.select([sink], [], [], 6)[0], 'heartbeat during bind failure')
+                check_existing(18080)
+                check_ipv6(18080, True)
+                print(marker, 'original dual-stack listener intact', flush=True)
+            check_ipv6(forward.public_port, False)
+        else:
+            configure(tcp_punch_targets=targets)
+            wait_for(lambda: prefs()['tcp_punch_port'] == forward.public_port, 'missing initial candidate')
+            check_existing(forward.public_port)
+            check_ipv6(forward.public_port, True)
+            sink.settimeout(8)
+            conn, peer = sink.accept()
+            with conn, conn.makefile('rb') as reader:
+                conn.settimeout(2)
+                require(peer == ('127.0.0.1', 18080), 'wrong initial source')
+                require(reader.readline(128) == b'HEAD / HTTP/1.1\r\n', 'missing initial keepalive')
+                require(reader.readline(128).startswith(b'Host: ') and reader.readline(128) == b'Connection: close\r\n'
+                        and reader.readline(128) == b'\r\n', 'invalid headers')
+                conn.sendall(b'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n')
+            configure(current_network_interface='lo', current_interface_address='127.0.0.1')
+            wait_for(lambda: not prefs()['tcp_punch_port'], 'stale port after binding change')
+            check_existing(18080)
+            check_ipv6(forward.public_port, False)
+            require(not select.select([sink], [], [], 6)[0], 'old heartbeat survived switch')
+            configure(current_network_interface='qbt-missing')
+            configure(tcp_punch_targets='')
+            configure(tcp_punch_targets=targets)
+            wait_for(lambda: igd.valid == 2, 'missing gateway notification on invalid interface')
+            require(not select.select([sink], [], [], 6)[0] and not prefs()['tcp_punch_port'], 'interface bypassed')
+            print('binding any -> lo -> missing: withdrawn, no old heartbeat', flush=True)
+            configure(current_network_interface='', current_interface_address='')
+            # Simulate a fresh gateway mapping notification only after restoring the valid binding.
+            configure(tcp_punch_targets='')
+            configure(tcp_punch_targets=targets)
+        wait_for(lambda: prefs()['tcp_punch_port'] == replacement.public_port, 'recovery failed', timeout=40)
+        check_existing(replacement.public_port)
+        check_ipv6(replacement.public_port, True)
+        configure(tcp_punch_targets='')
+        check_existing(18080)
+        check_ipv6(replacement.public_port, False)
+        print(mode, 'recovered and disabled OK', flush=True)
+        return
     if mode == '--punch-guards':
         sink, targets = idle
         require(prefs()['tcp_punch_targets'] == targets, 'persisted targets not loaded')
@@ -623,8 +677,9 @@ def main():
     option = sys.argv[3] if len(sys.argv) == 4 else ''
     dual = option.startswith('--dual-')
     mode = ('--' + option[7:]) if dual else (option or None)
-    punch = mode in ('--punch', '--punch-conflict', '--punch-guards')
-    dual_only = ('--punch', '--punch-conflict', '--punch-guards', '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
+    punch_modes = ('--punch', '--punch-conflict', '--punch-guards', '--punch-switch', '--punch-busy')
+    punch = mode in punch_modes
+    dual_only = (*punch_modes, '--conflict', '--silent', '--wrong-client', '--gateway-loss', '--bad-proof',
                  '--partial-ticket', '--duplicate-ticket')
     require(not dual or mode in ('--reprobe', '--restricted', *dual_only), 'unknown dual mode')
     require(dual or mode not in dual_only, 'second target required')
@@ -688,8 +743,8 @@ def main():
                 exercise(root, process, tracker, forward, verifier if native else None, mode, inner, idle, replacement,
                          check_reannounce=dual and (mode == '--reprobe' or punch), igd=igd)
                 if punch:
-                    expected = 2 if mode == '--punch' else 1
-                    lookups = 3 if mode == '--punch-guards' else 1
+                    expected = 2 if mode in ('--punch', '--punch-switch', '--punch-busy') else 1
+                    lookups = 3 if mode in ('--punch-guards', '--punch-switch') else 1
                     require(stun.connection_count == second.connection_count == expected and igd.valid == lookups, 'wrong probe count')
                     for server in (stun, second):
                         require(all(c.peer == ('127.0.0.1', 18080) and c.answered for c in server.state.connections), 'wrong source')
