@@ -6,7 +6,7 @@
 
 常见原因是光猫和运营商各做了一次地址转换。光猫提示 UPnP 映射成功，只说明内层转发已建立，不能证明公网用户也能连到你。
 
-> **当前状态**：首发目标为 qBittorrent-China **5.4.0**，基于增强版 5.3.1.10。自动打洞为默认关闭的实验功能，尚未完成发行验收。本项目不是 qBittorrent 官方中国版。
+> **qBittorrent-China 5.4.0** 基于增强版 5.3.1.10。安装器及客户端保留上游版本号，自动打洞为默认关闭的实验功能。本项目不是 qBittorrent 官方中国版。
 
 ## 快速上手
 
@@ -21,7 +21,7 @@
 - **从源码构建**：参阅 [INSTALL](INSTALL)。客户端使用 C++、Qt 和 [libtorrent](https://libtorrent.org/)，构建客户端不需要运行 Python 或 Docker 实验。
 - **复现实验**：参阅 [独立工具说明](qbt-punch/README.md)。默认离线测试不需要真实种子、家庭光猫或公网服务。
 
-## 5.4.0 自动打洞方案（开发中）
+## 5.4.0 自动打洞
 
 功能默认关闭。以 BT 监听端口 `18080` 为例：
 
@@ -34,9 +34,11 @@
 
 ### 配置和停用
 
-使用带本项目端口复用补丁的构建，固定 BT 监听端口并打开 UPnP。在「选项 → 高级 → IPv4 TCP 自动打洞目标」依次填入两个不同 IP 的 TCP STUN 目标和一个 HTTP 保活目标，均为 `IPv4:端口`，以空格分隔。保存后重启。仅使用允许此频率的服务，三个目标都能看到出口 IP。HTTP 目标应支持 `HEAD /`、返回 2xx 或 3xx 并关闭连接。未内置第三方服务。
+使用本分支构建，固定 BT 监听端口并打开 UPnP。在「选项 → 高级」勾选「启用 IPv4 TCP 自动打洞（实验性）」，自定义目标留空，保存后重启。取消勾选即可恢复原汇报。无需开启「入站观察」。
 
-无界面版通过 `app/setPreferences` 设置 `tcp_punch_targets`。`app/preferences` 的只读字段 `tcp_punch_port` 为当前临时端口，`0` 表示未覆盖。清空目标即可停用并恢复汇报，Linux 重启后取消监听端口复用。无需开启「入站观察」。
+自动模式参考 [EasyTier](https://github.com/EasyTier/EasyTier) 的静态 TCP STUN 列表，每轮尝试两个不同 IPv4 的目标（TCP 3478）。首轮向 `www.baidu.com:80` 发送 `HEAD /`，重探时与 `www.qq.com:80` 轮换。不跟随重定向。服务方可见出口 IP，域名由系统解析。连续启用每天约 17,280 次 HTTP 请求；第三方服务不保证可用，未核实长期自动访问许可，请遵守服务条款，必要时改用获准的自有目标。
+
+自定义格式：`STUN1:端口 STUN2:端口 HTTP:端口`，可填域名或 IPv4。HTTP 目标需支持 `HEAD /`、返回 2xx 或 3xx 并关闭连接。无界面版通过 `app/setPreferences` 将 `tcp_punch_targets` 设为 `auto`、自定义字符串或空字符串（关闭）。`app/preferences` 的 `tcp_punch_port` 为当前临时端口，`0` 表示未覆盖。Linux 停用后重启可取消监听端口复用。
 
 ## 我们测了什么
 
@@ -65,13 +67,9 @@
 
 无界面版使用 Web API 的 `app/setPreferences` 设置 `observed_ipv4`，空字符串关闭，非本机地址不会生效。`app/preferences` 返回配置和只读字段 `inbound_observation_status`：`off` 关闭、`restricted` 受匿名模式、代理或地址绑定限制、`waiting` 等待采样、`idle` 未见活动、`inbound_activity` 有入站数据变化。`verified_loopback` 只用于隔离测试。
 
-### 5.4.0 发布前仍缺什么
+### 5.4.0 验收边界
 
-正式路径复用 libtorrent 的 TCP UPnP 映射通知。回环测试以模拟网关替代该通知，不代表已验证真实网关。以下条件未满足前不发布：
-
-- 验证正式设置和同端口探测，核对 Tracker 实收端口、返回端点及独立 Peer 握手。
-- 在空闲和传输期间均验证固定 5 秒保活，以及失效撤销、重探与关闭恢复。
-- 在隔离条件下验证 IPv6 同端口直连、存量任务重汇报及目标平台的运行行为，不能只看编译成功。
+正式路径复用 libtorrent 的 TCP UPnP 映射通知。[隔离测试](https://github.com/qihang518887/qBittorrent-China/actions/runs/52072296423/job/161009732643) 验证了存量任务重汇报、独立 Peer 握手、分片传输期间固定保活、失效恢复、网卡绑定切换和 IPv6 端口占用回退。测试使用回环网关替身，不代表家庭网关、运营商网络或默认第三方服务已经实测。
 
 ## 维护方式
 

@@ -44,6 +44,19 @@ private slots:
 
     void testPunchTargets()
     {
+        const auto automatic = TcpPunch::parse(QStringLiteral("auto"));
+        QVERIFY(automatic[0].automatic);
+        QCOMPARE(automatic[0].port, 3478);
+        QCOMPARE(automatic[2].host, QStringLiteral("www.baidu.com"));
+        QCOMPARE(TcpPunch::defaults(1)[2].host, QStringLiteral("www.qq.com"));
+        for (unsigned int i = 0; i < 42; ++i)
+        {
+            const auto pair = TcpPunch::defaults(i);
+            QVERIFY(pair[0].host != pair[1].host);
+        }
+        QVERIFY(TcpPunch::parse(QStringLiteral("a.example:3478 b.example:3478 example.org:80"))[2].port);
+        QVERIFY(!TcpPunch::parse(QStringLiteral("a.example:3478 A.example:80 example.org:80"))[0].port);
+        QVERIFY(!TcpPunch::parse(QStringLiteral("a.example:3478 b.example:80 bad/path:80"))[0].port);
         const auto valid = TcpPunch::parse(QStringLiteral("127.0.0.2:3478 127.0.0.3:3478 127.0.0.1:80"));
         QCOMPARE(valid[0].port, 3478);
         QCOMPARE(valid[1].ip, QHostAddress(0x7f000003U));
@@ -203,7 +216,7 @@ private slots:
             first.setProxy(QNetworkProxy::NoProxy);
             QVERIFY(first.listen(QHostAddress::LocalHost));
             const TcpPunch::Targets targets {{{first.serverAddress(), first.serverPort()},
-                {second.serverAddress(), second.serverPort()}, {sink.serverAddress(), sink.serverPort()}}};
+                {second.serverAddress(), second.serverPort()}, {{}, sink.serverPort(), QStringLiteral("localhost")}}};
             int announced = 0;
             TcpPunch punch(nullptr, targets, {QHostAddress::LocalHost, source}, [&] { return allowed; },
                 [&](int port) { announced = port; });
@@ -231,6 +244,8 @@ private slots:
                 QCOMPARE(peer->peerPort(), source);
                 QTRY_VERIFY(peer->canReadLine());
                 QCOMPARE(peer->readLine(), QByteArrayLiteral("HEAD / HTTP/1.1\r\n"));
+                QTRY_VERIFY(peer->canReadLine());
+                QCOMPARE(peer->readLine(), QByteArray("Host: localhost:") + QByteArray::number(sink.serverPort()) + "\r\n");
                 peer->readAll();
                 peer->write("HTTP/1.1 204 No Content\r\nConnection: close\r\nX-Test: " + QByteArray(2048, 'a') + "\r\n\r\n");
                 peer->disconnectFromHost();

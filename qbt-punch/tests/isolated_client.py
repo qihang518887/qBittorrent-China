@@ -454,6 +454,10 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
     if mode in ('--punch', '--punch-conflict'):
         sink, targets = idle
         require(not prefs()['tcp_punch_targets'] and not prefs()['tcp_punch_port'], 'punch enabled by default')
+        configure(tcp_punch_targets='auto')
+        require(not prefs()['tcp_punch_port'], 'auto activated without an IPv4 UPnP mapping')
+        configure(tcp_punch_targets='')
+        targets = targets.replace('127.0.0.1:', 'localhost:')
         for invalid in (123, '::1:3478', targets.replace('127.0.0.3', '127.0.0.2')):
             api('app/setPreferences', json=json.dumps({'tcp_punch_targets': invalid}))
             require(not prefs()['tcp_punch_targets'], 'invalid targets accepted')
@@ -482,7 +486,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                 conn.settimeout(2)
                 with conn.makefile('rb') as request:
                     require(request.readline(128) == b'HEAD / HTTP/1.1\r\n', 'wrong heartbeat method')
-                    require(request.readline(128).startswith(b'Host: 127.0.0.1:'), 'wrong host')
+                    require(request.readline(128) == f'Host: localhost:{sink.getsockname()[1]}\r\n'.encode(), 'wrong host')
                     require(request.readline(128) == b'Connection: close\r\n' and request.readline(128) == b'\r\n', 'bad headers')
                 status = b'503 Unavailable' if tick == 3 else b'204 No Content'
                 conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\nX-Test: ' + b'a' * 2048 + b'\r\n\r\n')

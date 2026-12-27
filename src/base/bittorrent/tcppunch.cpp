@@ -3,7 +3,9 @@
 
 #include <utility>
 
+#include <QHostInfo>
 #include <QNetworkProxy>
+#include <QRegularExpression>
 #include <QStringList>
 
 #include "loopbackstun.h"
@@ -25,8 +27,22 @@ TcpPunch::MappingAction TcpPunch::mappingAction(const bool upnp, const bool tcp,
     return (handle == currentHandle) ? MappingAction::Withdraw : MappingAction::Ignore;
 }
 
+TcpPunch::Targets TcpPunch::defaults(const unsigned int attempt)
+{
+    // Static TCP candidates from EasyTier's DEFAULT_TCP_STUN_SERVERS. Rotate only on a new probe.
+    static constexpr const char *servers[] = {"stun.hot-chilli.net", "stun.fitauto.ru", "fwa.lifesizecloud.com",
+        "global.turn.twilio.com", "turn.cloudflare.com", "stun.voip.blackberry.com", "stun.radiojar.com"};
+    const auto first = attempt % std::size(servers);
+    const auto second = (first + 1 + ((attempt / std::size(servers)) % (std::size(servers) - 1))) % std::size(servers);
+    return {{{{}, 3478, QString::fromLatin1(servers[first]), true}, {{}, 3478, QString::fromLatin1(servers[second]), true},
+        {{}, 80, (attempt % 2) ? QStringLiteral("www.qq.com") : QStringLiteral("www.baidu.com"), true}}};
+}
+
 TcpPunch::Targets TcpPunch::parse(const QString &text)
 {
+    if (text == u"auto")
+        return defaults(0);
+    static const QRegularExpression hostname(QStringLiteral(R"(\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z)"));
     Targets targets {};
     const QStringList values = text.simplified().split(u' ');
     if (values.size() != 3)
@@ -36,15 +52,23 @@ TcpPunch::Targets TcpPunch::parse(const QString &text)
         const auto parts = values.at(i).split(u':');
         if (parts.size() != 2)
             return {};
-        const QHostAddress ip {parts.front()};
+        const QString host = parts.front().toLower();
+        const QHostAddress ip {host};
         const quint16 port = parts.back().toUShort();
-        if (!port || (ip.protocol() != QAbstractSocket::IPv4Protocol) || !ip.toIPv4Address()
-            || (ip.toString() != parts.front()) || ip.isMulticast() || (ip == QHostAddress::Broadcast)
-            || (i && (ip.isLoopback() != targets[0].ip.isLoopback())))
+        if (!port || (host.size() > 253))
             return {};
-        targets[i] = {ip, port};
+        if (ip.isNull())
+        {
+            if ((host != u"localhost") && !hostname.match(host).hasMatch())
+                return {};
+        }
+        else if (!ip.toIPv4Address() || (ip.toString() != host) || ip.isMulticast() || (ip == QHostAddress::Broadcast))
+            return {};
+        if (i && ((ip.isLoopback() || (host == u"localhost")) != (targets[0].ip.isLoopback() || (targets[0].host == u"localhost"))))
+            return {};
+        targets[i] = {ip, port, host};
     }
-    if (targets[0].ip == targets[1].ip)
+    if (targets[0].host == targets[1].host)
         return {};
     return targets;
 }
@@ -52,7 +76,7 @@ TcpPunch::Targets TcpPunch::parse(const QString &text)
 TcpPunch::TcpPunch(QObject *parent, const Targets &targets, const Endpoint &source,
     std::function<bool ()> eligible, std::function<void (int)> apply)
     : QObject(parent)
-    , m_targets(targets)
+    , m_config(targets)
     , m_source(source)
     , m_eligible(std::move(eligible))
     , m_apply(std::move(apply))
@@ -93,6 +117,52 @@ void TcpPunch::probe()
         return;
     }
     m_round = new QObject(this);
+    m_targets = m_config[0].automatic ? defaults(m_attempt++) : m_config;
+    resolve(0);
+}
+
+void TcpPunch::resolve(const int index)
+{
+    if (!m_eligible())
+    {
+        reset();
+        return;
+    }
+    if (index == 3)
+    {
+        if (m_targets[0].ip == m_targets[1].ip)
+            reset();
+        else
+            startBinding();
+        return;
+    }
+    const auto &target = m_targets[index];
+    if (!target.ip.isNull())
+    {
+        resolve(index + 1);
+        return;
+    }
+    QHostInfo::lookupHost(target.host, m_round, [this, index, round = m_round](const QHostInfo &info)
+    {
+        if (round != m_round)
+            return;
+        for (const auto &ip : info.addresses())
+        {
+            if ((ip.protocol() != QAbstractSocket::IPv4Protocol) || (ip.isLoopback() != m_source.ip.isLoopback())
+                || (!ip.isLoopback() && (!ip.isGlobal() || ip.isInSubnet(QHostAddress(0x0a000000U), 8)
+                    || ip.isInSubnet(QHostAddress(0xac100000U), 12) || ip.isInSubnet(QHostAddress(0xc0a80000U), 16)
+                    || ip.isInSubnet(QHostAddress(0x64400000U), 10))) || ((index == 1) && (ip == m_targets[0].ip)))
+                continue;
+            m_targets[index].ip = ip;
+            resolve(index + 1);
+            return;
+        }
+        reset();
+    });
+}
+
+void TcpPunch::startBinding()
+{
     const auto guard = [this, round = m_round] { return (m_round == round) && m_eligible(); };
     auto *first = new LoopbackStun(m_round, guard, [this, guard](const LoopbackStun::Result a)
     {
@@ -137,8 +207,11 @@ void TcpPunch::heartbeat()
             reset();
             return;
         }
-        const QByteArray request = "HEAD / HTTP/1.1\r\nHost: " + m_targets[2].ip.toString().toLatin1()
-            + ':' + QByteArray::number(m_targets[2].port) + "\r\nConnection: close\r\n\r\n";
+        const auto &endpoint = m_targets[2];
+        QByteArray host = (endpoint.host.isEmpty() ? endpoint.ip.toString() : endpoint.host).toLatin1();
+        if (endpoint.port != 80)
+            host += ':' + QByteArray::number(endpoint.port);
+        const QByteArray request = "HEAD / HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n";
         if (socket->write(request) != request.size())
             reset();
     });
