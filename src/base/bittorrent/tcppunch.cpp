@@ -10,6 +10,21 @@
 
 using namespace BitTorrent;
 
+TcpPunch::MappingAction TcpPunch::mappingAction(const bool upnp, const bool tcp, const QHostAddress &address,
+    const int handle, const int externalPort, const int listenPort, const QString &currentAddress, const int currentHandle)
+{
+    if (!upnp || !tcp || (handle < 0) || (address.protocol() != QAbstractSocket::IPv4Protocol)
+        || !address.toIPv4Address() || (listenPort <= 0))
+        return MappingAction::Ignore;
+    if (currentAddress.isEmpty())
+        return (externalPort == listenPort) ? MappingAction::Start : MappingAction::Ignore;
+    if (currentAddress != address.toString())
+        return MappingAction::Ignore;
+    if (externalPort == listenPort)
+        return MappingAction::Refresh;
+    return (handle == currentHandle) ? MappingAction::Withdraw : MappingAction::Ignore;
+}
+
 TcpPunch::Targets TcpPunch::parse(const QString &text)
 {
     Targets targets {};
@@ -88,7 +103,10 @@ void TcpPunch::probe()
         }
         auto *second = new LoopbackStun(m_round, guard, [this, guard, a](const LoopbackStun::Result b)
         {
-            if ((a != b) || !guard() || (!m_source.ip.isLoopback() && !QHostAddress(a->ip).isGlobal()))
+            const QHostAddress mapped {a->ip};
+            if ((a != b) || !guard() || (!m_source.ip.isLoopback() && (!mapped.isGlobal()
+                || mapped.isInSubnet(QHostAddress(0x0a000000U), 8) || mapped.isInSubnet(QHostAddress(0xac100000U), 12)
+                || mapped.isInSubnet(QHostAddress(0xc0a80000U), 16) || mapped.isInSubnet(QHostAddress(0x64400000U), 10))))
             {
                 reset();
                 return;
@@ -107,7 +125,6 @@ void TcpPunch::heartbeat()
     const auto &target = m_targets[2];
     auto *socket = new QTcpSocket(m_round);
     socket->setProxy(QNetworkProxy::NoProxy);
-    socket->setReadBufferSize(1024);
     if (!LoopbackStun::bindSource(*socket, m_source.ip, m_source.port, true))
     {
         reset();
@@ -125,14 +142,27 @@ void TcpPunch::heartbeat()
         if (socket->write(request) != request.size())
             reset();
     });
-    // Let the server close first so the same TCP four-tuple is reusable at the next tick.
-    connect(socket, &QTcpSocket::disconnected, socket, [this, socket]
+    // Consume headers as they arrive; a full read buffer can prevent delivery of the remote FIN.
+    connect(socket, &QTcpSocket::readyRead, socket, [this, socket, accepted = false]() mutable
     {
+        if (accepted)
+        {
+            socket->readAll();
+            return;
+        }
+        if (!socket->canReadLine() && (socket->bytesAvailable() < 256))
+            return;
         const auto status = socket->readLine(256).split(' ');
         if ((status.size() < 2) || !status.front().startsWith("HTTP/1.")
             || (status[1].toInt() < 200) || (status[1].toInt() >= 400))
+        {
             reset();
-        socket->deleteLater();
+            return;
+        }
+        accepted = true;
+        socket->readAll();
+        // A valid reply must be followed by the server closing first, so the tuple can be reused.
+        connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     });
     QTimer::singleShot(4000, socket, [this] { reset(); });
     socket->connectToHost(target.ip, target.port);

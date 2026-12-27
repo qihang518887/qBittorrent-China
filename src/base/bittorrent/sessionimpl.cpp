@@ -6739,8 +6739,10 @@ void SessionImpl::handleFileErrorAlert(const lt::file_error_alert *alert)
 void SessionImpl::handlePortmapWarningAlert(const lt::portmap_error_alert *alert)
 {
 #ifdef QBT_USES_LIBTORRENT2
-    if (m_tcpPunch && (alert->map_transport == lt::portmap_transport::upnp)
-        && (toString(alert->local_address) == m_tcpPunchAddress) && (static_cast<int>(alert->mapping) == m_tcpPunchMapping))
+    // Error alerts have no protocol; the matching UPnP handle identifies our TCP mapping.
+    if (m_tcpPunch && (TcpPunch::mappingAction(alert->map_transport == lt::portmap_transport::upnp, true,
+        QHostAddress(toString(alert->local_address)), static_cast<int>(alert->mapping), 0, port(), m_tcpPunchAddress,
+        m_tcpPunchMapping) == TcpPunch::MappingAction::Withdraw))
         stopTcpPunch();
     LogMsg(tr("Port forwarding failed. Protocol: %1. Local address: \"%2\". Message: \"%3\"")
         .arg(toString(alert->map_transport), toString(alert->local_address), QString::fromStdString(alert->message()))
@@ -6756,18 +6758,21 @@ void SessionImpl::handlePortmapAlert(const lt::portmap_alert *alert)
 {
 #ifdef QBT_USES_LIBTORRENT2
 #if LIBTORRENT_VERSION_NUM >= 20011
-    if (m_isPortMappingEnabled && (alert->map_transport == lt::portmap_transport::upnp)
-        && (alert->map_protocol == lt::portmap_protocol::tcp) && alert->local_address.is_v4() && !tcpPunchTargets().isEmpty())
+    if (m_isPortMappingEnabled && !tcpPunchTargets().isEmpty())
     {
         const auto address = toString(alert->local_address);
-        if (m_tcpPunch && (address == m_tcpPunchAddress) && (static_cast<int>(alert->mapping) == m_tcpPunchMapping)
-            && (alert->external_port != port()))
+        const int handle = static_cast<int>(alert->mapping);
+        const auto action = TcpPunch::mappingAction(alert->map_transport == lt::portmap_transport::upnp,
+            alert->map_protocol == lt::portmap_protocol::tcp, QHostAddress(address), handle, alert->external_port,
+            port(), m_tcpPunchAddress, m_tcpPunchMapping);
+        if (action == TcpPunch::MappingAction::Withdraw)
             stopTcpPunch();
-        if (!m_tcpPunch && (alert->external_port == port()))
+        else if (action != TcpPunch::MappingAction::Ignore)
         {
-            startTcpPunch(address, alert->external_port);
+            if (action == TcpPunch::MappingAction::Start)
+                startTcpPunch(address, alert->external_port);
             if (m_tcpPunch)
-                m_tcpPunchMapping = static_cast<int>(alert->mapping);
+                m_tcpPunchMapping = handle;
         }
     }
 #endif

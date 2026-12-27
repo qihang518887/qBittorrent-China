@@ -19,6 +19,9 @@ namespace BitTorrent
             quint16 port = 0;
         };
         using Targets = std::array<Endpoint, 3>;
+        enum class MappingAction { Ignore, Start, Refresh, Withdraw };
+        static MappingAction mappingAction(bool upnp, bool tcp, const QHostAddress &address, int handle,
+            int externalPort, int listenPort, const QString &currentAddress, int currentHandle);
         static Targets parse(const QString &text);
         TcpPunch(QObject *parent, const Targets &targets, const Endpoint &source,
             std::function<bool ()> eligible, std::function<void (int)> apply);

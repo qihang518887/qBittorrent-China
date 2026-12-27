@@ -25,6 +25,23 @@ class TestLoopbackStun final : public QObject
     Q_OBJECT
 
 private slots:
+    void testMappingNotifications()
+    {
+        using Action = TcpPunch::MappingAction;
+        const QHostAddress local(0xc0a80105U);
+        const auto current = local.toString();
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 1, 18080, 18080, {}, -1), Action::Start);
+        QCOMPARE(TcpPunch::mappingAction(false, true, local, 1, 18080, 18080, {}, -1), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, false, local, 1, 18080, 18080, {}, -1), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, true, QHostAddress::LocalHostIPv6, 1, 18080, 18080, {}, -1), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 1, 18081, 18080, {}, -1), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 2, 18080, 18080, current, 1), Action::Refresh);
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 1, 0, 18080, current, 2), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, true, QHostAddress(0xc0a80106U), 2, 0, 18080, current, 2), Action::Ignore);
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 2, 0, 18080, current, 2), Action::Withdraw);
+        QCOMPARE(TcpPunch::mappingAction(true, true, local, 2, 18081, 18080, current, 2), Action::Withdraw);
+    }
+
     void testPunchTargets()
     {
         const auto valid = TcpPunch::parse(QStringLiteral("127.0.0.2:3478 127.0.0.3:3478 127.0.0.1:80"));
@@ -215,7 +232,7 @@ private slots:
                 QTRY_VERIFY(peer->canReadLine());
                 QCOMPARE(peer->readLine(), QByteArrayLiteral("HEAD / HTTP/1.1\r\n"));
                 peer->readAll();
-                peer->write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                peer->write("HTTP/1.1 204 No Content\r\nConnection: close\r\nX-Test: " + QByteArray(2048, 'a') + "\r\n\r\n");
                 peer->disconnectFromHost();
             }
             QCOMPARE(announced, 45650);

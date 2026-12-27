@@ -152,11 +152,15 @@ jobs:
             -DVERBOSE_CONFIGURE=ON `
             --graphviz=build/target_graph.dot
           cmake --build build
-          cmake --build build --target check
-          if ($LASTEXITCODE -ne 0) {
-            Get-Content build/Testing/Temporary/LastTest.log | Select-String -Pattern 'FAIL!|Actual|Expected|Loc:|QWARN|QINFO' -Context 1,2
-            exit 1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # The GUI subsystem may not write QtTest diagnostics to the CTest console on Windows.
+          foreach ($iteration in 1..3) {
+            $report = "$env:RUNNER_TEMP/punch-$iteration.txt"
+            $test = Start-Process build/test/testloopbackstun.exe -ArgumentList "-o `"$report`",txt" -Wait -PassThru
+            Get-Content $report
+            if ($test.ExitCode -ne 0) { throw "TCP punch repetition $iteration failed" }
           }
+          cmake --build build --target check
 
       - name: Prepare build artifacts
         run: |

@@ -431,7 +431,7 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
                     require(request.readline(128).startswith(b'Host: 127.0.0.1:'), 'wrong host')
                     require(request.readline(128) == b'Connection: close\r\n' and request.readline(128) == b'\r\n', 'bad headers')
                 status = b'503 Unavailable' if tick == 3 else b'204 No Content'
-                conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\n\r\n')
+                conn.sendall(b'HTTP/1.1 ' + status + b'\r\nConnection: close\r\nX-Test: ' + b'a' * 2048 + b'\r\n\r\n')
                 print('punch heartbeat', tick, peer, round(elapsed, 2), status, flush=True)
         wait_for(lambda: not prefs()['tcp_punch_port'], 'failed keepalive did not restore')
         check_existing(18080)
