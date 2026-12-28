@@ -28,6 +28,14 @@ runs:
         echo 'CMAKE_CXX_COMPILER_LAUNCHER=sccache' >> "$GITHUB_ENV"
         echo "SC_PREFIX=sc-$version-$RUNNER_OS-$RUNNER_ARCH-" >> "$GITHUB_ENV"
     - uses: actions/cache@v4
+      if: github.ref == 'refs/heads/main'
+      with:
+        path: ${{ runner.temp }}/sc-cache
+        key: ${{ env.SC_PREFIX }}${{ github.sha }}
+        restore-keys: ${{ env.SC_PREFIX }}
+    # Tags can reuse the default branch cache without creating per-tag snapshots.
+    - uses: actions/cache/restore@v4
+      if: github.ref != 'refs/heads/main'
       with:
         path: ${{ runner.temp }}/sc-cache
         key: ${{ env.SC_PREFIX }}${{ github.sha }}

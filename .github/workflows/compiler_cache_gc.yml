@@ -1,0 +1,47 @@
+name: Retain two compiler snapshots
+
+on:
+  workflow_run:
+    workflows: [Release, linux_nogui]
+    branches: [main]
+    types: [completed]
+
+# Separate from compilation: no checkout, no artifacts and no write token in build steps.
+permissions:
+  actions: write
+
+concurrency:
+  group: compiler-cache-gc
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    if: github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const ref = 'refs/heads/main';
+            const sha = context.payload.workflow_run.head_sha;
+            const caches = await github.paginate(github.rest.actions.getActionsCacheList, {
+              ...context.repo, ref, key: 'sc-', sort: 'created_at', direction: 'desc', per_page: 100
+            });
+            const groups = new Map();
+            for (const cache of caches) {
+              const match = /^(sc-v\d+\.\d+\.\d+-(?:Linux-ARM64|Linux-X64|Windows-X64)-)[a-f0-9]{40}$/.exec(cache.key);
+              if (!match || cache.ref !== ref || !cache.size_in_bytes) continue;
+              const group = `${match[1]}:${cache.version}`;
+              if (!groups.has(group)) groups.set(group, []);
+              groups.get(group).push(cache);
+            }
+            for (const entries of groups.values()) {
+              // A prefix restore selects the newest previous snapshot. If a newer run
+              // already saved, or this run failed to save, leave this group untouched.
+              if (!entries[0].key.endsWith(`-${sha}`)) continue;
+              core.info(`Keeping ${entries.slice(0, 2).map(c => c.key).join(', ')}`);
+              for (const cache of entries.slice(2)) {
+                core.info(`Removing ${cache.key} (${cache.id})`);
+                await github.rest.actions.deleteActionsCacheById({...context.repo, cache_id: cache.id});
+              }
+            }
