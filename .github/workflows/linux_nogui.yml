@@ -36,13 +36,7 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -Werror -Isrc qbt-punch/tests/mappedpeeractivity.cpp -o "$RUNNER_TEMP/peer-test"
           "$RUNNER_TEMP/peer-test"
 
-      - name: Setup ccache
-        uses: Chocobo1/setup-ccache-action@v1
-        with:
-          store_cache: true
-          update_packager_index: false
-          ccache_options: |
-            max_size=1G
+      - uses: ./.github/actions/compiler-cache
 
       - name: Install boost
         run: |
@@ -108,6 +102,9 @@ jobs:
           cmake --build build --target check
           build/qbittorrent-nox -v
           DESTDIR="qbittorrent" cmake --install build
+
+      - name: Compiler cache statistics
+        run: sccache --stop-server
 
       - name: Verify actual nox announce and inbound TCP in loopback-only namespace
         timeout-minutes: 14

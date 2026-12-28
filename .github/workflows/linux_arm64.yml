@@ -19,14 +19,26 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Build native ARM64 static qbittorrent-nox
+      - name: Build ARM64 static toolchain
         uses: docker/build-push-action@v6
         with:
           context: .
           file: .github/arm64.Dockerfile
-          outputs: type=local,dest=out
+          load: true
+          tags: qbt-arm64:build
           cache-from: type=gha,scope=qbt-arm64
           cache-to: type=gha,scope=qbt-arm64,mode=max,ignore-error=true
+
+      - uses: ./.github/actions/compiler-cache
+
+      - name: Build native ARM64 static qbittorrent-nox
+        run: |
+          mkdir out
+          docker run --rm --network none \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$PWD/out:/out" \
+            -v "$RUNNER_TEMP/sc-bin/sccache:/usr/local/bin/sccache:ro" \
+            -v "$SCCACHE_DIR:/cache" -e SCCACHE_DIR=/cache -e SCCACHE_CACHE_SIZE \
+            -e CMAKE_C_COMPILER_LAUNCHER -e CMAKE_CXX_COMPILER_LAUNCHER qbt-arm64:build
 
       - name: Verify architecture and static linkage
         run: |

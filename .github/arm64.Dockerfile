@@ -32,11 +32,7 @@ RUN git clone --depth 1 --branch v2.1.2 --recurse-submodules --shallow-submodule
       -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -Ddeprecated-functions=OFF \
     && cmake --build lt-build && cmake --install lt-build
 
-COPY . /src
-RUN cmake -S /src -B app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+CMD ["sh", "-ec", "cmake -S /src -B app -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DGUI=OFF -DWEBUI=ON -DSTACKTRACE=OFF -DBUILD_SHARED_LIBS=OFF \
-      -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -DCMAKE_EXE_LINKER_FLAGS="-static -s" \
-    && cmake --build app && test -x app/qbittorrent-nox
-
-FROM scratch
-COPY --from=build /build/app/qbittorrent-nox /qbittorrent-nox
+      -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -DCMAKE_EXE_LINKER_FLAGS='-static -s' \
+    && cmake --build app && sccache --stop-server && cp app/qbittorrent-nox /out/"]
