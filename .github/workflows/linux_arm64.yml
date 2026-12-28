@@ -39,6 +39,8 @@ jobs:
             -v "$RUNNER_TEMP/sc-bin/sccache:/usr/local/bin/sccache:ro" \
             -v "$SCCACHE_DIR:/cache" -e SCCACHE_DIR=/cache -e SCCACHE_CACHE_SIZE \
             -e CMAKE_C_COMPILER_LAUNCHER -e CMAKE_CXX_COMPILER_LAUNCHER qbt-arm64:build
+          # The container creates private cache directories as root; the runner archives them.
+          sudo chown -R "$(id -u):$(id -g)" "$SCCACHE_DIR"
 
       - name: Verify architecture and static linkage
         run: |
