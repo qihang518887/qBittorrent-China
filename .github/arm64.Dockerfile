@@ -32,7 +32,8 @@ RUN git clone --depth 1 --branch v2.1.2 --recurse-submodules --shallow-submodule
       -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -Ddeprecated-functions=OFF \
     && cmake --build lt-build && cmake --install lt-build
 
-CMD ["sh", "-ec", "cmake -S /src -B app -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# CMake generates src/base/version.h in the source tree. Keep the host checkout read-only.
+CMD ["sh", "-ec", "cp -R /src source && cmake -S source -B app -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DGUI=OFF -DWEBUI=ON -DSTACKTRACE=OFF -DBUILD_SHARED_LIBS=OFF \
       -DOPENSSL_USE_STATIC_LIBS=ON -DZLIB_USE_STATIC_LIBS=ON -DCMAKE_EXE_LINKER_FLAGS='-static -s' \
     && cmake --build app && sccache --stop-server && cp app/qbittorrent-nox /out/"]
