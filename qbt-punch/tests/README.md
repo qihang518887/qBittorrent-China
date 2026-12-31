@@ -38,7 +38,7 @@ py -m unittest tests.test_override.PersistenceTests.test_state_write_failure_pre
 
 - `QBT_CHINA_TEST_IGD_PORT` 指向回环 SSDP 的 UDP 端口。每次发送单播 M-SEARCH，读取返回的设备描述，再解析同一地址的 WANIPConnection 1/2 或 WANPPPConnection 1 控制路径。替身每次更换描述地址和控制路径，旧地址失效。只查询映射，不执行新增或删除。尚未向家庭网关发包。
 - 双目标验证要求客户端实际收到携带本轮随机标记的 TCP 入站握手。验证端将 `QBT!` 和 16 字节标记放入临时握手的 info hash，原生扩展关联新入站端点、BT 监听端口和未知种子回调，始终拒绝添加该种子。`--dual-bad-proof` 用正确回执和错误入站标记验证拒绝路径。普通 Peer 的真实种子握手另行验证，不要求其实现此协议。
-- Linux 双目标用例将 `QBT_CHINA_REUSE_TCP_PORT`、探测源端口和 BT 监听端口都设为 `18080`。构建时给 libtorrent 2.1.2 应用 [Linux 补丁](../../patches/libtorrent/linux-tcp-port-reuse.patch)，仅对显式指定端口的普通 IPv4 TCP 监听启用 `SO_REUSEPORT`，Qt 的探测和保活在绑定前也启用该选项。绑定失败不另选端口。删除该环境变量并重启即恢复原监听行为；历史分端口测试不作为同端口验收结果。
+- Linux 双目标用例将 `QBT_CHINA_REUSE_TCP_PORT`、探测源端口和 BT 监听端口都设为 `18080`。构建时给[锁定版本的 libtorrent](../../UPSTREAM.zh-CN.md#53-稳定线基线) 应用 [Linux 补丁](../../patches/libtorrent/linux-tcp-port-reuse.patch)，仅对显式指定端口的普通 IPv4 TCP 监听启用 `SO_REUSEPORT`，Qt 的探测和保活在绑定前也启用该选项。绑定失败不另选端口。删除该环境变量并重启即恢复原监听行为；历史分端口测试不作为同端口验收结果。
 - 手动运行 `linux_nogui` 可单独复验 Linux 客户端，不发布。`--dual-gateway-loss` 先让同源保活在第 10 秒成功，再把回环网关条目改到另一台主机。第 15 秒应因归属改变而撤销，不等到第 30 秒自然到期，并且第 20 秒不得继续保活。
 - [原生双目标](https://github.com/qihang518887/qBittorrent-China/actions/runs/51972133405/job/160700233329)：同源重探换端口后握手成功，冲突、第二目标无响应和入站受限都保留 18080。后续新增 `QBT_CHINA_TEST_IGD_PORT` 时，从回环替身只读查询 TCP 18080 的内网地址、端口及启用状态，错指其他主机时拒绝进入验证。该替身不创建转发规则，不能替代真实网关验收。
 - [真实分片对照](https://github.com/qihang518887/qBittorrent-China/actions/runs/51939982742/job/160588106363)：独立 Peer 从 Tracker 取回端点并校验分片内容。外部维护器根据转发器两跳记录跳过一次保活，直接连接同一监听器传输分片后仍需保活。停发后 46769 过期，恢复 18080，新端口 43907 重新握手，退出恢复 18080。不是客户端独立识别映射路径。

@@ -12,7 +12,7 @@
 
 ## 5.3 稳定线基线
 
-`main` 已同步 [增强版 5.3.2.10](https://github.com/c0re100/qBittorrent-Enhanced-Edition/commit/42af362769b09eae29acf6ce831f7c3afd63c85e)，其中包含 [官方 5.3.2](https://github.com/qbittorrent/qBittorrent/commit/63f379494f2a95a49a977b235e5f48f06e883877)。保留 China 三平台构建、缓存和发行流程，不跟随上游 CI 切换 libtorrent，仍使用带同端口补丁的 2.1.2。
+`main` 已同步 [增强版 5.3.2.10](https://github.com/c0re100/qBittorrent-Enhanced-Edition/commit/42af362769b09eae29acf6ce831f7c3afd63c85e)，其中包含 [官方 5.3.2](https://github.com/qbittorrent/qBittorrent/commit/63f379494f2a95a49a977b235e5f48f06e883877)。保留 China 三平台构建、缓存和发行流程。三个平台均锁定 [libtorrent 2.1.3](https://github.com/arvidn/libtorrent/commit/87b77c039e98200e0e7625ddc5bdc55b44c7f2c1)，核对提交后应用原有同端口补丁。
 
 ## 优先级
 

@@ -11,7 +11,7 @@ jobs:
     runs-on: windows-latest
 
     env:
-      libtorrent_version: '2.1.2'
+      libtorrent_version: '2.1.3'
       boost_version: '1.91.0'
       boost_path: "${{ github.workspace }}/../boost"
       libtorrent_path: "${{ github.workspace }}/../libtorrent"
@@ -124,7 +124,7 @@ jobs:
             https://github.com/arvidn/libtorrent.git `
             ${{ env.libtorrent_path }}
           cd ${{ env.libtorrent_path }}
-          if ((git rev-parse HEAD) -ne '6da363d2994f17c0b3c0450d124cf73a31a73847') { throw 'Unexpected libtorrent revision' }
+          if ((git rev-parse HEAD) -ne '87b77c039e98200e0e7625ddc5bdc55b44c7f2c1') { throw 'Unexpected libtorrent revision' }
           git apply "$env:GITHUB_WORKSPACE/patches/libtorrent/windows-tcp-port-reuse.patch"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:CFLAGS+=" /guard:cf"
