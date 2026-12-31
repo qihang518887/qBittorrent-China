@@ -2,7 +2,8 @@
     <img src="images/mascot.png" style="float: left;" alt="QBT_TR(qBittorrent Mascot)QBT_TR[CONTEXT=AboutDialog]">
     <div>
         <img src="images/qbittorrent-tray.svg" style="float: left; height: 1.5em;" alt="QBT_TR(qBittorrent icon)QBT_TR[CONTEXT=AboutDialog]">
-        <h3 id="qbittorrentVersion">qBittorrent</h3>
+        <h3 id="qbittorrentVersion">qBittorrent-China</h3>
+        <p>非官方分支 · <a href="https://github.com/qihang518887/qBittorrent-China" target="_blank" rel="noopener noreferrer">qBittorrent-China</a></p>
     </div>
     <p>QBT_TR(An advanced BitTorrent client programmed in C++, based on Qt toolkit and libtorrent-rasterbar.)QBT_TR[CONTEXT=AboutDialog]</p>
     <p>Copyright © 2006-2026 The qBittorrent project</p>
@@ -832,6 +833,14 @@
     <table style="margin: 0 auto;">
         <tbody>
             <tr>
+                <td style="text-align: right;">qBittorrent:</td>
+                <td id="upstreamVersion"></td>
+            </tr>
+            <tr>
+                <td style="text-align: right;">Enhanced Edition:</td>
+                <td id="enhancedVersion"></td>
+            </tr>
+            <tr>
                 <td style="text-align: right;">Qt:</td>
                 <td id="qtVersion"></td>
             </tr>
@@ -863,7 +872,9 @@
         const qbtVersion = window.parent.qBittorrent.Cache.qbtVersion.get();
         const buildInfo = window.parent.qBittorrent.Cache.buildInfo.get();
 
-        document.getElementById("qbittorrentVersion").textContent = `qBittorrent Enhanced Edition ${qbtVersion} QBT_TR(WebUI)QBT_TR[CONTEXT=OptionsDialog]`;
+        document.getElementById("qbittorrentVersion").textContent = `qBittorrent-China v${buildInfo.chinaVersion} QBT_TR(WebUI)QBT_TR[CONTEXT=OptionsDialog]`;
+        document.getElementById("upstreamVersion").textContent = buildInfo.upstreamVersion;
+        document.getElementById("enhancedVersion").textContent = qbtVersion;
         document.getElementById("qtVersion").textContent = buildInfo.qt;
         document.getElementById("libtorrentVersion").textContent = buildInfo.libtorrent;
         document.getElementById("boostVersion").textContent = buildInfo.boost;

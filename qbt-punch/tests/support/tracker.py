@@ -24,6 +24,7 @@ class AnnounceRecord:
     raw_query: str = ""
     peer_ip: str = ""
     at: float = field(default_factory=time.time)
+    user_agent: str = ''
 
     @property
     def info_hash_hex(self) -> str:
@@ -113,7 +114,7 @@ class _TrackerHandler(BaseHTTPRequestHandler):
         if "peer_id" in params:
             params["peer_id"] = params["peer_id"].encode("latin-1").decode("latin-1")
         record = AnnounceRecord(params=params, raw_query=raw,
-                               peer_ip=self.client_address[0])
+                               peer_ip=self.client_address[0], user_agent=self.headers.get('User-Agent', ''))
         with self.server.lock:
             self.server.announces.append(record)
             peers = list(self.server.peers)

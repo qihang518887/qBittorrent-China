@@ -17,6 +17,7 @@ Section "un.$(remove_shortcuts)" ;"un.Remove shortcuts"
 ; Remove shortcuts, if any
   RMDir /r "$SMPROGRAMS\qBittorrent"
   Delete "$DESKTOP\qBittorrent.lnk"
+  Delete "$DESKTOP\qBittorrent-China.lnk"
 SectionEnd
 
 Section "un.$(remove_registry)" ;"un.Remove registry keys"

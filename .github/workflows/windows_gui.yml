@@ -231,6 +231,14 @@ jobs:
             dist/windows/qbittorrent.nsi
           Move-Item "dist/windows/qbittorrent_*_setup.exe" qbittorrent-windows-x64-setup.exe
           if (!(Test-Path qbittorrent-windows-x64-setup.exe)) { throw 'Missing installer' }
+          $expected = python .github/check_release.py --build
+          foreach ($file in 'build/qbittorrent.exe', 'qbittorrent-windows-x64-setup.exe') {
+            $info = (Get-Item $file).VersionInfo
+            Write-Host "$file : $($info.ProductName) $($info.FileVersion)"
+            if ($info.ProductName -ne 'qBittorrent-China' -or $info.FileVersion -ne $expected) {
+              throw "Unexpected product metadata: $file"
+            }
+          }
 
       - uses: actions/upload-artifact@v7
         with:

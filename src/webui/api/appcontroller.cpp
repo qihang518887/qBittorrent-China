@@ -112,6 +112,8 @@ void AppController::buildInfoAction()
 
     const QJsonObject versions =
     {
+        {u"chinaVersion"_s, QStringLiteral(QBT_CHINA_VERSION)},
+        {u"upstreamVersion"_s, QStringLiteral(QBT_UPSTREAM_VERSION)},
         {u"qt"_s, Utils::Misc::qtVersionString()},
         {u"libtorrent"_s, Utils::Misc::libtorrentVersionString()},
         {u"boost"_s, Utils::Misc::boostVersionString()},

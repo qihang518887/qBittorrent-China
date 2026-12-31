@@ -321,6 +321,7 @@ Application::Application(int &argc, char **argv)
     setApplicationName(u"qBittorrent"_s);
     setOrganizationDomain(u"qbittorrent.org"_s);
 #if !defined(DISABLE_GUI)
+    setApplicationDisplayName(QStringLiteral(QBT_CHINA_NAME));
     setDesktopFileName(u"org.qbittorrent.qBittorrent"_s);
     setQuitOnLastWindowClosed(false);
     setQuitLockEnabled(false);

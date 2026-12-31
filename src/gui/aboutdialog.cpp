@@ -56,7 +56,8 @@ AboutDialog::AboutDialog(QWidget *parent)
     m_ui->setupUi(this);
 
     // Title
-    m_ui->labelName->setText(QStringLiteral("<b><h2>qBittorrent Enhanced Edition " QBT_VERSION " (%1-bit)</h2></b>").arg(QT_POINTER_SIZE * 8));
+    setWindowTitle(QStringLiteral(QBT_CHINA_TITLE));
+    m_ui->labelName->setText(QStringLiteral("<b><h2>" QBT_CHINA_TITLE " (%1-bit)</h2></b>").arg(QT_POINTER_SIZE * 8));
 
     m_ui->logo->setPixmap(UIThemeManager::instance()->getScaledPixmap(u"qbittorrent-tray"_s, 32));
 
@@ -66,6 +67,7 @@ AboutDialog::AboutDialog(QWidget *parent)
         u"%1\n\n"
         u"%2\n\n"
         u"<table>"
+        u"<tr><td>非官方分支:</td><td><a href=\"https://github.com/qihang518887/qBittorrent-China\">qBittorrent-China</a></td></tr>"
         u"<tr><td>%3</td><td><a href=\"https://www.qbittorrent.org\">https://www.qbittorrent.org</a></td></tr>"
         u"<tr><td>%4</td><td><a href=\"https://forum.qbittorrent.org\">https://forum.qbittorrent.org</a></td></tr>"
         u"<tr><td>%5</td><td><a href=\"https://bugs.qbittorrent.org\">https://bugs.qbittorrent.org</a></td></tr>"
@@ -104,6 +106,10 @@ AboutDialog::AboutDialog(QWidget *parent)
     }
 
     // Software Used
+    const auto upstream = QStringLiteral("qBittorrent " QBT_UPSTREAM_VERSION " / Enhanced Edition " QBT_VERSION_2);
+    auto *upstreamLabel = new QLabel(upstream, m_ui->SoftwareUsedTab);
+    upstreamLabel->setTextInteractionFlags(m_ui->labelQtVer->textInteractionFlags());
+    m_ui->gridLayout->addWidget(upstreamLabel, m_ui->gridLayout->rowCount(), 0, 1, -1, Qt::AlignCenter);
     m_ui->labelQtVer->setText(Utils::Misc::qtVersionString());
     m_ui->labelLibtVer->setText(Utils::Misc::libtorrentVersionString());
     m_ui->labelBoostVer->setText(Utils::Misc::boostVersionString());
@@ -175,5 +181,6 @@ void AboutDialog::copyVersionsToClipboard() const
             , tr("LuaBridge:"), PluginsEngine::luaBridgeVersion().toString()
 #endif
         );
-    qApp->clipboard()->setText(versions);
+    qApp->clipboard()->setText(QStringLiteral(QBT_CHINA_TITLE "\nqBittorrent " QBT_UPSTREAM_VERSION
+        " / Enhanced Edition " QBT_VERSION_2 "\n") + versions);
 }

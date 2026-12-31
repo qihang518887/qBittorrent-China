@@ -112,25 +112,35 @@ def verify_and_restore(root, client, forward, baseline_hash, check, query, liste
         check('restored', listen_port)
 
 
-def fetch_piece(endpoint, info_hash, expected_data):
+def fetch_piece(endpoint, info_hash, expected_data, china_version=None):
     from tests.support.bt_peer import build_handshake, parse_handshake
+    from tests.support.tracker import _bdecode
 
     with socket.create_connection(endpoint, timeout=6) as sock, sock.makefile('rb') as reader:
         source = sock.getsockname()
         own = b'-CI0003-abcdefghijkl'
-        sock.sendall(build_handshake(info_hash, own))
+        reserved = bytes.fromhex('0000000000100000') if china_version else bytes(8)  # BEP 10
+        sock.sendall(build_handshake(info_hash, own, reserved))
         reply = parse_handshake(reader.read(68))
         require(reply['info_hash'] == info_hash and reply['peer_id'] != own, 'bad seed handshake')
         sock.sendall(b'\x00\x00\x00\x01\x02')  # interested
         requested = False
+        identified = False
         for _ in range(32):
             size, = struct.unpack('!I', reader.read(4))
             require(size <= 65536, 'oversized peer frame')
             frame = reader.read(size)
-            if frame == b'\x01' and not requested:  # unchoke
+            if frame[:2] == b'\x14\x00':
+                handshake, _ = _bdecode(frame, 2)
+                require(handshake.get('v') == f'qBittorrent-China/{china_version}'.encode(), 'wrong Peer name')
+                require(reply['peer_id'].startswith(b'-qB'), 'upstream Peer ID changed')
+                identified = True
+                print('Peer identity:', handshake['v'].decode(), 'with qB fingerprint', flush=True)
+            elif frame == b'\x01' and not requested:  # unchoke
                 sock.sendall(struct.pack('!IBIII', 13, 6, 0, 0, len(expected_data)))
                 requested = True
             elif frame[:1] == b'\x07':
+                require(not china_version or identified, 'missing extended handshake')
                 require(requested and frame[1:] == bytes(8) + expected_data, 'wrong piece payload')
                 return source
         raise RuntimeError('no piece received')
@@ -476,7 +486,14 @@ def exercise(root, process, tracker, forward, verifier=None, mode=None, inner=No
             if tick == 2:
                 endpoint, = query(baseline)
                 require(endpoint == forward.endpoint, 'piece did not use the advertised port')
-                fetch_piece(endpoint, baseline, (root / 'baseline.bin').read_bytes())
+                build = json.loads(api('app/buildInfo'))
+                enhanced = api('app/version').decode().removeprefix('v')
+                require(enhanced.startswith(build['upstreamVersion'] + '.'), 'upstream API version changed')
+                with tracker.lock:
+                    require(any(r.info_hash_hex == baseline.hex() and r.params.get('peer_id', '').startswith('-qB')
+                                and r.user_agent == 'qBittorrent Enhanced/' + enhanced for r in tracker.announces),
+                            'upstream Tracker identity changed')
+                fetch_piece(endpoint, baseline, (root / 'baseline.bin').read_bytes(), build['chinaVersion'])
                 print('piece received between two fixed heartbeats', flush=True)
             conn, peer = sink.accept()
             with conn:

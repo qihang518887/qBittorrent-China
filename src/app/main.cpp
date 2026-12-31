@@ -133,7 +133,7 @@ namespace
 #if !defined(Q_OS_WIN) || defined(DISABLE_GUI)
     void displayVersion()
     {
-        printf("%s %s\n", qUtf8Printable(qApp->applicationName()), QBT_VERSION);
+        printf(QBT_CHINA_TITLE "\n");
     }
 #endif
 
@@ -142,7 +142,7 @@ namespace
     {
         QPixmap splashImg(u":/icons/splash.png"_s);
         QPainter painter(&splashImg);
-        const auto version = QStringLiteral(QBT_VERSION);
+        const auto version = QStringLiteral("v" QBT_CHINA_VERSION);
         painter.setPen(QPen(Qt::white));
         painter.setFont(QFont(u"Arial"_s, 22, QFont::Black));
         painter.drawText(224 - painter.fontMetrics().horizontalAdvance(version), 270, version);

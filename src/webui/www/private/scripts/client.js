@@ -138,11 +138,11 @@ window.qBittorrent.Client ??= (() => {
 
     const mainTitle = () => {
         const emDash = "\u2014";
-        const qbtVersion = window.qBittorrent.Cache.qbtVersion.get();
+        const chinaVersion = window.qBittorrent.Cache.buildInfo.get().chinaVersion;
         let suffix = window.qBittorrent.Cache.preferences.get()["app_instance_name"] || "";
         if (suffix.length > 0)
             suffix = ` ${emDash} ${suffix}`;
-        const title = `qBittorrent Enhanced Edition ${qbtVersion} QBT_TR(WebUI)QBT_TR[CONTEXT=OptionsDialog]${suffix}`;
+        const title = `qBittorrent-China v${chinaVersion} QBT_TR(WebUI)QBT_TR[CONTEXT=OptionsDialog]${suffix}`;
         return title;
     };
 

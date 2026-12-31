@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            python3 .github/check_release.py 5.4.0 </dev/null
+            python3 .github/check_release.py --build
             exit 0
           fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
@@ -113,6 +113,6 @@ jobs:
           ref=$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')
           current=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
           test "$current" = "$GITHUB_SHA"
-          gh release create --verify-tag --generate-notes --title "qBittorrent-China $GITHUB_REF_NAME" \
-            --notes "非官方分支。$GITHUB_REF_NAME 是 qBittorrent-China 独立发行号；客户端基于增强版 5.x，不对应官方同名版本。" \
+          gh release create --latest --verify-tag --generate-notes --title "qBittorrent-China $GITHUB_REF_NAME" \
+            --notes "非官方分支。China 仅首位跟随 qBittorrent 大版本，后两位独立编号。5.1.1 接续旧编号 5.4.0，并非内核降级。" \
             -- "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS.txt
