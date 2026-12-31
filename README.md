@@ -6,7 +6,7 @@
 
 常见原因是光猫和运营商各做了一次地址转换。光猫提示 UPnP 映射成功，只说明内层转发已建立，不能证明公网用户也能连到你。
 
-> **qBittorrent-China 5.4.0** 基于增强版 5.3.1.10。安装器及客户端保留上游版本号，自动打洞为默认关闭的实验功能。本项目不是 qBittorrent 官方中国版。
+> 已发布的 [qBittorrent-China 5.4.0](https://github.com/qihang518887/qBittorrent-China/releases/tag/5.4.0) 基于增强版 5.3.1.10，`main` 已同步增强版 5.3.2.10。安装器及客户端保留上游版本号，自动打洞为默认关闭的实验功能。本项目不是 qBittorrent 官方中国版。
 
 ## 快速上手
 

@@ -10,12 +10,9 @@
 2. [qBittorrent 官方仓库](https://github.com/qbittorrent/qBittorrent) 用于追踪修复。若增强版尚未吸收影响本项目的紧急安全、稳定性或兼容性修复，可单独评估回移，记录原提交及验证结果。下次同步先查等价补丁，避免重复合并。
 3. 同步时保留本仓库中文首页、独立实验工具和用户配置保护。客户端版本、安装器和发布流程分别核对，不因官方版本提高而直接改号。
 
-## 5.3 稳定线评估快照
+## 5.3 稳定线基线
 
-本次比较锁定以下提交，不以持续变化的分支名代替版本。**这是补丁评估，不是已经合并或发布的变更。**
-
-- 分支起点与直接上游 [c0re100/v5_3_x](https://github.com/c0re100/qBittorrent-Enhanced-Edition/commit/4521235ed075c51618bbf17b40812625b665e2c0) 相同：`4521235ed`，无待同步提交。
-- [官方 v5_3_x](https://github.com/qbittorrent/qBittorrent/commit/63f379494f2a95a49a977b235e5f48f06e883877) 为 5.3.2。相对共同祖先 `f3cfbccd4`，官方独有 27 个提交（含两次合并和版本记录），增强版独有 12 个提交。不能用官方分支直接覆盖增强版。
+`main` 已同步 [增强版 5.3.2.10](https://github.com/c0re100/qBittorrent-Enhanced-Edition/commit/42af362769b09eae29acf6ce831f7c3afd63c85e)，其中包含 [官方 5.3.2](https://github.com/qbittorrent/qBittorrent/commit/63f379494f2a95a49a977b235e5f48f06e883877)。保留 China 三平台构建、缓存和发行流程，不跟随上游 CI 切换 libtorrent，仍使用带同端口补丁的 2.1.2。
 
 ## 优先级
 
@@ -31,10 +28,6 @@
 | 联测 | [7136339f5](https://github.com/qbittorrent/qBittorrent/commit/7136339f5) | 文件夹改名后更新路径索引，检查批量改名与文件选择。 |
 | 联测 | [3d2fd3834](https://github.com/qbittorrent/qBittorrent/commit/3d2fd3834) | 修复 Windows 安装完成页重入卡死。与增强版安装器改动一起测试。 |
 
-其余改动包括 Lua 接口、进度显示、WebUI 标签页、安装器启动项、macOS 布局、翻译、CI 和版本记录。建议等增强版吸收官方 5.3.2 后优先同步增强版稳定线，再检查未覆盖的修复；不要把官方版本号、发布流程或翻译文件直接覆盖到增强版。
-
-## 试合并结果
-
-对两个起点运行 `git merge-tree --write-tree --name-only`，内容冲突出现在 `dist/windows/config.nsh` 和 `src/base/version.h.in`。若自行升级，需统一增强版版本后缀、安装器识别及更新检查。会话、添加任务和 WebUI 脚本虽然自动合并，也需要构建和功能回归。
+本次从增强版合入 Lua 接口、进度显示、WebUI 标签页、安装器启动项、macOS 布局及翻译更新。上述回移补丁无须再单独应用。
 
 改动只在本分支维护。独立工具的 Python 测试不替代客户端构建测试。
